@@ -122,11 +122,11 @@ static class Base
         try { var f = Path.Combine(Config, "zero"); if (on) File.WriteAllText(f, ""); else File.Delete(f); Log("iniciar do zero: " + (on ? "ligado" : "desligado") + " (vale ao abrir de novo)"); }
         catch (Exception ex) { Log("iniciar do zero: " + ex.Message); }
     }
-    // zero state = flat / off: every module switch off, both EQs on Plano with tone 0, Estéreo+/Crossfeed/Reverb off. Missing keys = factory defaults.
+    // zero state = flat / off: every module switch off, both EQs on Plano with tone 0, Estéreo+ off. Missing keys = factory defaults.
     const string BandasZero = "[{\"t\":\"grave\",\"f\":90,\"g\":0,\"q\":0.7,\"on\":1},{\"t\":\"pico\",\"f\":900,\"g\":0,\"q\":1.4,\"on\":1},{\"t\":\"pico\",\"f\":3500,\"g\":0,\"q\":1,\"on\":1},{\"t\":\"agudo\",\"f\":10000,\"g\":0,\"q\":0.7,\"on\":1}]";
-    const string EqZero = "{\"modo\":\"grafico\",\"equ\":true,\"tone\":true,\"limit\":false,\"pre\":0,\"g\":[0,0,0,0,0,0,0,0,0,0],\"bass\":0,\"treble\":0,\"teto\":-1,\"preset\":\"Plano\",\"sel\":0,\"bandas\":" + BandasZero + ",\"meus\":{}}";
+    const string EqZero = "{\"modo\":\"grafico\",\"equ\":true,\"tone\":true,\"limit\":false,\"pre\":0,\"g\":[0,0,0,0,0,0,0,0,0,0],\"bass\":0,\"treble\":0,\"teto\":0,\"preset\":\"Plano\",\"sel\":0,\"bandas\":" + BandasZero + ",\"meus\":{}}";
     const string EstadoZero = "{\"ligado\":{\"eq\":false,\"efeitos\":false,\"som71\":false,\"eqmic\":false,\"ruido\":false,\"voz\":false},\"eq2\":" + EqZero + ",\"eqmic\":" + EqZero
-        + ",\"efeitos\":{\"est\":{\"on\":true,\"modo\":\"auto\",\"bal\":0,\"larg\":100,\"mono\":false},\"cf\":{\"on\":false,\"nivel\":\"medio\"},\"rv\":{\"on\":false,\"preset\":\"Reverb leve\",\"p\":[60,80,32,25,75,35,44]}}}";
+        + "}";
     static readonly Lock trava = new();
 
     public static void Log(string t)
@@ -142,8 +142,25 @@ static class Base
     {
         zeroSessao = Zero;
         if (zeroSessao) { Log("iniciar do zero: estado salvo ignorado nesta sessão"); return JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(EstadoZero)!; }
-        try { return JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(File.ReadAllText(ArqEstado)) ?? []; }
+        try { return SemChavesVelhas(JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(File.ReadAllText(ArqEstado)) ?? []); }
         catch { return []; }
+    }
+
+    /// <summary>11/12: "Reforçar voz" and the mic EQ's voice volume (vm comp / ganho / alvo) went into "Cancelar ruído": their saved keys go.</summary>
+    static Dictionary<string, JsonElement> SemChavesVelhas(Dictionary<string, JsonElement> e)
+    {
+        e.Remove("reforco");
+        static void Tirar(Dictionary<string, JsonElement> e, string chave, params string[] nomes)
+        {
+            if (!e.TryGetValue(chave, out var v) || v.ValueKind != JsonValueKind.Object) return;
+            var o = System.Text.Json.Nodes.JsonObject.Create(v)!;
+            bool mudou = false;
+            foreach (var n in nomes) mudou |= o.Remove(n);
+            if (mudou) e[chave] = JsonSerializer.SerializeToElement(o);
+        }
+        Tirar(e, "ligado", "reforco");
+        Tirar(e, "vm", "comp", "ganho", "alvo");
+        return e;
     }
 
     public static void GravarEstado(Dictionary<string, JsonElement> e)

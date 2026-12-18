@@ -151,6 +151,13 @@ public sealed class Biquad
         Coef(al, 0, -al, 1 + al, -2 * c, 1 - al);
     }
 
+    /// <summary>Peaking bell (RBJ), gain in dB.</summary>
+    public void Pico(int t, double f, double q, double db)
+    {
+        double A = Math.Pow(10, db / 40), w = 2 * Math.PI * f / t, al = Math.Sin(w) / (2 * q), c = Math.Cos(w);
+        Coef(1 + al * A, -2 * c, 1 - al * A, 1 + al / A, -2 * c, 1 - al / A);
+    }
+
     public float Passo(float x)
     {
         float y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;

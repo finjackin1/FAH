@@ -17,7 +17,7 @@ public interface IEfeito
 {
     string Id { get; }
     Lado Lado { get; }
-    /// <summary>Fixed place in the chain (lower runs first). Som: 10 spatial, 20 crossfeed, 30 suppressor, 40 EQ, 50 tone, 60 smart volume, 70 stereo, 80 reverb, 90 boost, 95 limiter.</summary>
+    /// <summary>Fixed place in the chain (lower runs first). Som: 10 spatial, 30 suppressor, 40 EQ, 50 tone, 60 smart volume, 70 stereo, 90 boost, 95 limiter.</summary>
     int Posicao { get; }
     void Preparar(int taxa);
     /// <summary>In place on interleaved stereo float (L R L R ...), <paramref name="quadros"/> frames.</summary>
@@ -32,6 +32,20 @@ public interface IEfeitoMulticanal : IEfeito
     bool QuerMulticanal { get; }
     /// <summary>src = interleaved 8 channels (FL FR FC LFE BL BR SL SR) -> lr stereo, same frame count. Replaces Processar for that block.</summary>
     void ProcessarMulticanal(ReadOnlySpan<float> src, Span<float> lr, int quadros);
+}
+
+/// <summary>Optional: effect that applies an overall preamp (equalizer), so the host's analyzer can tell it apart from the tone change.</summary>
+public interface IEfeitoGanho : IEfeito
+{
+    double PreDb { get; }
+}
+
+/// <summary>Optional: effect that belongs to a stage the host's analyzer shows apart (mic Início bars, 06/12: "ruido" = noise cancelling,
+/// null = none right now). AtrasoQuadros = frames its output lags its input now (0 = none).</summary>
+public interface IEfeitoEtapa : IEfeito
+{
+    string? Etapa { get; }
+    int AtrasoQuadros { get; }
 }
 
 /// <summary>What the host offers to modules.</summary>

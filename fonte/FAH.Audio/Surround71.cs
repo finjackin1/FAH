@@ -125,7 +125,7 @@ public static class Surround71
     [ComImport, Guid("870af99c-171d-4f9e-af0d-e63df40c2bc9")] class PolicyConfigObj { }
 
     [ComImport, Guid("f8679f50-850a-41cf-9c72-430f290290c8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    interface IPolicyConfig
+    internal interface IPolicyConfig
     {
         [PreserveSig] int GetMixFormat([MarshalAs(UnmanagedType.LPWStr)] string d, out IntPtr f);
         [PreserveSig] int GetDeviceFormat([MarshalAs(UnmanagedType.LPWStr)] string d, int pad, out IntPtr f);
@@ -141,16 +141,16 @@ public static class Surround71
         [PreserveSig] int SetEndpointVisibility([MarshalAs(UnmanagedType.LPWStr)] string d, int v);
     }
 
-    static IPolicyConfig Pc() => (IPolicyConfig)new PolicyConfigObj();
+    internal static IPolicyConfig Pc() => (IPolicyConfig)new PolicyConfigObj();
 
-    /// <summary>WAVEFORMATEXTENSIBLE 40 bytes, 48 kHz, 32 bit (bits = PCM width for the device side).</summary>
-    static byte[] Formato(int canais, uint mascara, bool flutuante, int bits = 32)
+    /// <summary>WAVEFORMATEXTENSIBLE 40 bytes (bits = container width; validos = used bits, 0 = all of them).</summary>
+    internal static byte[] Formato(int canais, uint mascara, bool flutuante, int bits = 32, int taxa = 48000, int validos = 0)
     {
         var b = new byte[40];
         void W16(int o, int v) => BitConverter.GetBytes((ushort)v).CopyTo(b, o);
         void W32(int o, uint v) => BitConverter.GetBytes(v).CopyTo(b, o);
-        W16(0, 0xFFFE); W16(2, canais); W32(4, 48000); W32(8, (uint)(48000 * canais * bits / 8)); W16(12, canais * bits / 8); W16(14, bits);
-        W16(16, 22); W16(18, bits); W32(20, mascara);
+        W16(0, 0xFFFE); W16(2, canais); W32(4, (uint)taxa); W32(8, (uint)(taxa * canais * bits / 8)); W16(12, canais * bits / 8); W16(14, bits);
+        W16(16, 22); W16(18, validos > 0 ? validos : bits); W32(20, mascara);
         new Guid(flutuante ? "00000003-0000-0010-8000-00aa00389b71" : "00000001-0000-0010-8000-00aa00389b71").ToByteArray().CopyTo(b, 24);
         return b;
     }

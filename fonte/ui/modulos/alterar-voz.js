@@ -21,10 +21,8 @@ App.modulo({ id: 'voz', lado: 'mic', ordem: 2, nome: 'Alterar voz', icone: 'voz'
   .vz .vals{display:flex;justify-content:space-between;font-size:12px;color:var(--fg2);margin-top:8px;font-variant-numeric:tabular-nums}
   .vz .onda3{height:56px;display:flex;align-items:center;gap:3px;padding:0 6px;border-radius:var(--r-med);background:rgba(0,0,0,.25)}
   .vz .onda3 i{flex:1;background:var(--ac);border-radius:2px;transition:height .12s}
-  .vz .bts{display:flex;gap:8px;margin-top:12px}
-  .vz .bt{border:0;background:var(--controle);color:var(--fg);font:500 13px var(--fonte);padding:8px 14px;border-radius:8px;cursor:pointer}
-  .vz .bt.on{background:var(--ac);color:#000}
-  .vz .bts small{margin-left:auto;align-self:center;font-size:12px;color:var(--fg2)}`;
+  .vz .lado .c-linha>span:first-child{width:112px;flex:none}
+  @media (max-height:700px){.vz .pres button{flex-direction:row;justify-content:center;gap:6px;padding:9px 6px}.vz .pres button span{font-size:17px}}`;
   document.head.insertAdjacentHTML('beforeend', `<style>${css}</style>`);
   // preset: [name, emoji, tone semitones -12..12, timbre -100..100, robot, echo, radio]
   const PRE = [['Natural', '🙂', 0, 0], ['Grave', '🧔', -5, -30], ['Fina', '👧', 6, 40], ['Esquilo', '🐿️', 11, 70], ['Monstro', '👹', -11, -80, 0, 30],
@@ -32,7 +30,6 @@ App.modulo({ id: 'voz', lado: 'mic', ordem: 2, nome: 'Alterar voz', icone: 'voz'
   const S = (App.estado.voz = App.estado.voz || { pre: 'Natural', tom: 0, tim: 0, rob: 0, eco: 0, rad: 0, mix: 100 });
   const barras = Array.from({ length: 48 }, () => '<i></i>').join('');
 
-  const micOn = () => !!App.estado.mic?.ligado;
   App.detalhe({ id: 'voz', montar(el) {
     const real = App.motor.conectado;
     el.innerHTML = `<div class="vz"><div class="esq">
@@ -41,12 +38,12 @@ App.modulo({ id: 'voz', lado: 'mic', ordem: 2, nome: 'Alterar voz', icone: 'voz'
         <em style="left:10px;top:50%;transform:translateY(-140%)">escuro</em><em style="right:10px;top:50%;transform:translateY(-140%)">brilhante</em></div>
         <div class="vals"><span data-v="tom"></span><span>duplo clique volta ao centro</span><span data-v="tim"></span></div></div>
       <div class="painel entra" style="animation-delay:.18s"><h4>Sua voz alterada (ao vivo)</h4><div class="onda3">${barras}</div>
-        <div class="bts"><button class="bt" data-ouvir="1">Ouvir minha voz</button><button class="bt" data-grava="1">Gravar 5 s e ouvir</button><small>Use fone para não dar microfonia</small></div></div></div>
+</div></div>
       <div class="lado">
         <div class="painel entra" style="animation-delay:.06s"><h4>Vozes prontas</h4><div class="pres">
           ${PRE.map(([n, e]) => `<button data-pre="${n}"><span>${e}</span>${n}</button>`).join('')}</div></div>
         <div class="painel entra" style="animation-delay:.12s"><h4>Efeitos extras</h4>${UI.linha('Robô', UI.slider(S.rob, { fx: 'rob', padrao: 0 }))}${UI.linha('Eco', UI.slider(S.eco, { fx: 'eco', padrao: 0 }))}
-          ${UI.linha('Rádio / telefone', UI.slider(S.rad, { fx: 'rad', padrao: 0 }))}${UI.linha('Mistura com a voz real', UI.slider(S.mix, { fx: 'mix', padrao: 100 }))}</div></div></div>`;
+          ${UI.linha('Rádio / telefone', UI.slider(S.rad, { fx: 'rad', padrao: 0 }))}${UI.linha('<span title="Quanto da voz alterada entra no lugar da voz real">Mistura</span>', UI.slider(S.mix, { fx: 'mix', padrao: 100 }))}</div></div></div>`;
     const pad = el.querySelector('.pad'), pt = pad.querySelector('.pt'), ws = el.querySelectorAll('.onda3 i');
     // update nodes only (no rebuild => entry animation not replayed)
     const mostra = () => { pt.style.left = (S.tim + 100) / 2 + '%'; pt.style.top = (12 - S.tom) / 24 * 100 + '%';
@@ -66,22 +63,7 @@ App.modulo({ id: 'voz', lado: 'mic', ordem: 2, nome: 'Alterar voz', icone: 'voz'
     el.addEventListener('click', (e) => {
       const p = e.target.closest('[data-pre]');
       if (p) { const [n, , tom, tim, rob = 0, eco = 0, rad = 0] = PRE.find((x) => x[0] === p.dataset.pre); Object.assign(S, { pre: n, tom, tim, rob, eco, rad }); mostra(); }
-      const o = e.target.closest('[data-ouvir]');
-      if (o) { if (real && !micOn()) return App.toast?.('Ligue o microfone no Início primeiro');
-        const on = o.classList.toggle('on'); if (real) App.motor.enviar({ tipo: 'micouvir', on }); }
-      const g = e.target.closest('[data-grava]');
-      if (g && !g.classList.contains('on')) {
-        if (real) { if (!micOn()) return App.toast?.('Ligue o microfone no Início primeiro'); g.classList.add('on'); g.textContent = 'Gravando… 5'; App.motor.enviar({ tipo: 'micteste' }); return; }
-        let s = 5; g.classList.add('on'); g.textContent = `Gravando… ${s}`;
-        const t = setInterval(() => { if (--s > 0) return (g.textContent = `Gravando… ${s}`); clearInterval(t); g.textContent = 'Tocando…';
-          setTimeout(() => { g.classList.remove('on'); g.textContent = 'Gravar 5 s e ouvir'; }, 2500); }, 1000); } });
-    // engine: 5 s test phases; "Ouvir" follows the engine (mic turned off elsewhere = button off)
-    const teste = (e) => { if (!el.isConnected) return removeEventListener('fah:micteste', teste); const g = el.querySelector('[data-grava]'), x = e.detail || {};
-      if (x.fase === 'gravando') { g.classList.add('on'); g.textContent = `Gravando… ${x.resta}`; }
-      else if (x.fase === 'tocando') g.textContent = 'Tocando…';
-      else { g.classList.remove('on'); g.textContent = 'Gravar 5 s e ouvir'; } };
-    const estado = (e) => { if (!el.isConnected) return removeEventListener('fah:mic', estado); el.querySelector('[data-ouvir]').classList.toggle('on', !!e.detail?.ouvir); };
-    if (real) { addEventListener('fah:micteste', teste); addEventListener('fah:mic', estado); el.querySelector('[data-ouvir]').classList.toggle('on', !!App.estado.mic?.ouvir); }
+    });
     el.addEventListener('c:mudou', (e) => { const { dados, valor } = e.detail; if (dados.fx) { S[dados.fx] = valor; if (dados.fx !== 'mix') S.pre = ''; mostra(); } });
     // live wave: real = the voice going out (engine "niveis"); browser = fake (higher tone = faster, robot = blocky)
     if (real) { const h = Array(ws.length).fill(0);

@@ -29,7 +29,14 @@ static class Programa
         }
         bool bandeja = args.Contains("--bandeja");          // started by Windows: hidden in the tray (unless cfg.minimizado is off)
         using var unica = new Mutex(true, "FAH-instancia-unica", out bool primeira);
-        if (!primeira) return 0;
+        // 25/11 opening FAH again while it runs (tray) brings the open one to the front: this click holds the foreground right, so it
+        // lets any process take the foreground and signals the first instance (started by Windows with --bandeja = stays quiet)
+        if (!primeira)
+        {
+            if (!bandeja) { AllowSetForegroundWindow(-1); try { if (EventWaitHandle.TryOpenExisting("FAH-mostrar", out var ev)) using (ev) ev.Set(); } catch { } }
+            return 0;
+        }
+        using var mostrar = new EventWaitHandle(false, EventResetMode.AutoReset, "FAH-mostrar");
         try
         {
             Base.LimparLayoutAntigo();                     // 1.2.0 single file: drop the loose dlls an update left behind
@@ -39,9 +46,11 @@ static class Programa
             Application.ThreadException += (_, e) => Base.Log("erro: " + e.Exception);
             AppDomain.CurrentDomain.UnhandledException += (_, e) => Base.Log("erro fatal: " + e.ExceptionObject);
             using var motor = new Motor();
-            Base.Log($"aberto; módulos: {string.Join(", ", motor.Modulos.Select(m => m.Id))}");
+            Base.Log($"aberto; módulos: {string.Join(", ", motor.Modulos.Select(m => m.Id))} (+{(DateTime.Now - System.Diagnostics.Process.GetCurrentProcess().StartTime).TotalMilliseconds:0} ms desde o início)");
             Task.Run(motor.Ligar);
-            Application.Run(new Janela(motor, bandeja));
+            var janela = new Janela(motor, bandeja);
+            ThreadPool.RegisterWaitForSingleObject(mostrar, (_, _) => { try { if (janela.IsHandleCreated && !janela.IsDisposed) janela.BeginInvoke(janela.Mostrar); } catch { } }, null, -1, false);
+            Application.Run(janela);
             return 0;
         }
         catch (Exception e)
@@ -51,6 +60,8 @@ static class Programa
             return 1;
         }
     }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int pid);
 
     /// <summary>Single-file check without touching sound: off-screen form, WebView2 from usuario\webview, opens ui\index.html, logs the title. 0 = page loaded.</summary>
     static int TesteTela()
@@ -67,9 +78,9 @@ static class Programa
             {
                 var env = await Microsoft.Web.WebView2.Core.CoreWebView2Environment.CreateAsync(null, Base.Pasta("webview"));
                 await w.EnsureCoreWebView2Async(env);
-                w.CoreWebView2.SetVirtualHostNameToFolderMapping("fah.local", Base.Ui, Microsoft.Web.WebView2.Core.CoreWebView2HostResourceAccessKind.Allow);
+                w.CoreWebView2.SetVirtualHostNameToFolderMapping("fah.localhost", Base.Ui, Microsoft.Web.WebView2.Core.CoreWebView2HostResourceAccessKind.Allow);
                 w.CoreWebView2.NavigationCompleted += (_, e) => { Base.Log($"teste-tela: ok={e.IsSuccess} titulo={w.CoreWebView2.DocumentTitle} ico={File.Exists(Path.Combine(Base.Ui, "fah.ico"))}"); r = e.IsSuccess ? 0 : 1; f.Close(); };
-                w.CoreWebView2.Navigate("https://fah.local/index.html");
+                w.CoreWebView2.Navigate("https://fah.localhost/index.html");
             }
             catch (Exception e) { Base.Log("teste-tela: " + e); f.Close(); }
         };

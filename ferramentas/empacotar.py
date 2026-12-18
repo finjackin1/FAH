@@ -8,7 +8,7 @@ import zipfile
 from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parent.parent
-MODULOS = ["Efeitos", "Equalizador", "Espacial", "Microfone"]
+MODULOS = ["Equalizador", "Espacial", "Microfone"]
 VC = ["msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll"]  # onnxruntime.dll imports these; not on a formatted PC
 
 
@@ -57,7 +57,7 @@ def main(saida, dotnet=None):
         shutil.copy2(pacote, modulos / "onnxruntime-ThirdPartyNotices.txt")
 
     faltando = [n for n in ["FAH.exe", "modulos/FAH.Espacial.dll", "modulos/FAH.Microfone.dll", "modulos/FAH.Equalizador.dll",
-                            "modulos/FAH.Efeitos.dll", "modulos/onnxruntime.dll", "ui/index.html", "ui/dados/autoeq.js", "ui/fah.ico"]
+                            "modulos/onnxruntime.dll", "ui/index.html", "ui/dados/autoeq.js", "ui/fah.ico"]
                 if not (app / n).exists()]
     if faltando:
         sys.exit(f"faltando no pacote: {faltando}")

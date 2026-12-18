@@ -1,6 +1,7 @@
 ﻿// Virtual speakers: HRTF (MIT KEMAR, or a SADIE II head he picks: Ouvidos) + room (approved 14-20/10/2026).
 // Each speaker = direct HRIR of its direction (diffuse-field EQ, speaker-set EQ, front/back cues) + ONE shared room
 // reverb (mono sum -> stereo room FIR), drr dB under the direct, whole response at energy 1.
+using System.Numerics;
 using System.IO.Compression;
 using System.Text.RegularExpressions;
 
@@ -114,6 +115,7 @@ public static partial class Brir
     // ---------------------------------------------------------------- HRTF
     static double[] elev = [], az = [];
     static double[][][] hrir = [];               // [dir][ear][tap], diffuse-field equalized
+    static double[][][] hrirCru = [];            // 11/11 Bancada: the same, raw (no EQ): a real system has no corrective EQ
     static double[]? eq71, eqEst;
     static readonly double[]?[] reverbs = new double[]?[3];
     static readonly Lock trava = new();
@@ -149,6 +151,11 @@ public static partial class Brir
             // at 50 Hz). Swept -600..+450: every SADIE head peaks at +275 samples (stereo +2.0 dB, 7.1 cable +1.1 dB)
             AjusteSub = id == "kemar" ? 0 : 275;
             elev = el; az = a; hrir = novo;
+            hrirCru = [.. novo.Select(h => (double[][])h.Clone())];   // EqualizarDifuso replaces the ear arrays, never writes into them
+            // 15/11: MIT KEMAR was measured AT THE EARDRUM (DB-050 canal extension + DB-100 Zwislocki coupler, ER-11 mics: KEMAR-FAQ).
+            // The Bancada hands off at the blocked canal entrance (the listener's own canal/eardrum add their resonance, ouvido.js Gc),
+            // so the dummy's canal is taken out here, otherwise the ~2.5 kHz canal peak is heard twice. SADIE (blocked canal) untouched.
+            if (id == "kemar") TirarCanal(hrirCru);
             if (EqDifuso) EqualizarDifuso();
             eq71 = EqCaixas ? EqDasCaixas(Ang71) : [1.0];
             eqEst = EqCaixas ? EqDasCaixas(AngEst) : [1.0];
@@ -218,11 +225,12 @@ public static partial class Brir
 
     /// <summary>08/11 3D screen (Fonte3D): smooth direction = the 3 nearest measured directions mixed by inverse angle (az + = right,
     /// left = mirror). Moving the source then glides instead of jumping between measured points.</summary>
-    public static double[][] RespostaSuave(double azGraus, double elGraus = 0)
+    public static double[][] RespostaSuave(double azGraus, double elGraus = 0, bool cru = false)
     {
         double a = ((azGraus + 180.0) % 360.0 + 360.0) % 360.0 - 180.0, lado = Math.Abs(a), el = Math.Clamp(elGraus, -40, 90);
         double ta = lado * Math.PI / 180, te = el * Math.PI / 180;
-        var hs = hrir; var azs = az; var els = elev;
+        var bc = cru ? banc : null;   // 15/11 the Bancada's own head (Cabecas.cs), when set
+        var hs = bc?.H ?? (cru ? hrirCru : hrir); var azs = bc?.Az ?? az; var els = bc?.El ?? elev;
         Span<int> im = [-1, -1, -1]; Span<double> cm = [-2, -2, -2];
         for (int i = 0; i < azs.Length && i < hs.Length; i++)
         {
@@ -276,6 +284,25 @@ public static partial class Brir
         var r = new double[256];
         for (int i = 0; i < 256; i++) r[i] = re[i] * (0.5 - 0.5 * Math.Cos(2 * Math.PI * (256 + i) / 511));
         return r;
+    }
+
+    /// <summary>15/11 blocked canal entrance -> eardrum gain (dB) at rfftfreq(1024), same model as ui/telas/ouvido.js Gc: lossy line
+    /// (Hammershøi & Møller 1996), canal 25 mm x 3.75 mm radius, Kinsler wall losses, flanged radiation impedance seen outward,
+    /// eardrum Z = R + 1/(jωC), C = 0.4 cm³ equivalent volume, R = 2 Z0. ~0 dB below 500 Hz, ~+12 dB near 2.5 kHz.</summary>
+    public static double[] GanhoCanalDb()
+    {
+        const double rho = 1.2, c = 343, L = 0.025, a = 0.00375;
+        double S = Math.PI * a * a, Z0 = rho * c / S, C = 0.4e-6 / (rho * c * c), R = 2 * Z0;
+        var j = Complex.ImaginaryOne; var g = new double[KF];
+        for (int k = 0; k < KF; k++)
+        {
+            double w = 2 * Math.PI * Math.Max(Fk(k), 10), al = Math.Sqrt(w * 1.5e-5 / 2) * 1.476 / (a * c);
+            var kL = new Complex(w / c * L, -al * L); var Zd = new Complex(R, -1 / (w * C));
+            Complex co = Complex.Cos(kL), si = Complex.Sin(kL), p0 = co + j * (Z0 / Zd) * si, U0 = j * si / Z0 + co / Zd;
+            Complex Zin = p0 / U0; double ka = w / c * a; var Zr = new Complex(Z0 * ka * ka / 2, Z0 * 0.85 * ka);
+            g[k] = Math.Clamp(20 * Math.Log10((Zin / (Zin + Zr)).Magnitude / p0.Magnitude), -6, 20);
+        }
+        return g;
     }
 
     static double[] Convolve(double[] a, double[] b)
@@ -510,9 +537,10 @@ public static partial class Brir
 
     /// <summary>All speakers of a layout as the engine uses them: [speaker][ear][LDCaixa], energy 1 together with the room, + room gain per speaker.
     /// fixarCentro = false: don't touch the engine's static AtrasoCentro (08/11 Fonte3D builds its own layouts).</summary>
-    public static (double[][][] Resp, double[] Peso) Caixas(double[] angulos, bool modo71, int sala, bool halo = true, bool fixarCentro = true)
+    /// elev (optional, same order, degrees up; 08/11 height speakers of the 3D screen) only in the Neutro chain; null = all at ear height.
+    public static (double[][][] Resp, double[] Peso) Caixas(double[] angulos, bool modo71, int sala, bool halo = true, bool fixarCentro = true, double[]? elev = null)
     {
-        if (Neutro) return (CaixasNeutras(angulos, modo71, halo, fixarCentro), new double[angulos.Length]);
+        if (Neutro) return (CaixasNeutras(angulos, modo71, halo, fixarCentro, elev), new double[angulos.Length]);
         var s = Salas[sala]; int n = angulos.Length;
         var d = new double[n][][]; var peso = new double[n];
         for (int c = 0; c < n; c++) d[c] = Direto(angulos[c], modo71);
@@ -545,12 +573,12 @@ public static partial class Brir
 
     /// <summary>07/11 SalaReal71: the speaker radiates all around in a furnished living room; every wall bounce (1st and 2nd order, image method)
     /// reaches the ears through the HRTF of the direction it really comes from, with its true delay and 1/distance level; no artificial tail.</summary>
-    static void SomarParedes(double[][] d, double azGraus)
+    static void SomarParedes(double[][] d, double azGraus, double elGraus = 0)
     {
         double[] tam = [6.0, 5.5, 2.7], ouv = [3.0, 2.75, 1.2];
         const double d0 = 2.0, refl = 0.7;                      // pressure reflection of a furnished room (~50% energy absorbed per bounce)
-        double ar = azGraus * Math.PI / 180;
-        double[] fonte = [ouv[0] + d0 * Math.Sin(ar), ouv[1] + d0 * Math.Cos(ar), ouv[2]];
+        double ar = azGraus * Math.PI / 180, er = elGraus * Math.PI / 180, dh = d0 * Math.Cos(er);
+        double[] fonte = [ouv[0] + dh * Math.Sin(ar), ouv[1] + dh * Math.Cos(ar), ouv[2] + d0 * Math.Sin(er)];
         double[][] o = [new double[LDCaixa], new double[LDCaixa]];
         for (int nx = -2; nx <= 2; nx++) for (int ny = -2; ny <= 2; ny++) for (int nz = -2; nz <= 2; nz++)
         {
@@ -569,17 +597,18 @@ public static partial class Brir
     }
 
     /// <summary>Neutral mode: raw HRIRs [speaker][ear][LDCaixa] through one EQ that makes the average over speakers of |HL|²+|HR|² flat at 0 dB.</summary>
-    static double[][][] CaixasNeutras(double[] angulos, bool modo71, bool halo = true, bool fixarCentro = true)
+    static double[][][] CaixasNeutras(double[] angulos, bool modo71, bool halo = true, bool fixarCentro = true, double[]? elev = null)
     {
         int n = angulos.Length;
         var d = new double[n][][];
         var p = new double[KF];
         for (int c = 0; c < n; c++)
         {
-            var h = Resposta(angulos[c]);
+            double ec = elev != null && c < elev.Length ? elev[c] : 0;
+            var h = Resposta(angulos[c], ec);
             d[c] = new double[2][];
             for (int e = 0; e < 2; e++) { d[c][e] = new double[LDCaixa]; Array.Copy(h[e], d[c][e], Math.Min(LDCaixa, h[e].Length)); }
-            if (modo71 && SalaReal71) SomarParedes(d[c], angulos[c]);
+            if (modo71 && SalaReal71) SomarParedes(d[c], angulos[c], ec);
             var pe = Potencia(modo71 && SalaReal71 ? d[c] : h, false);
             for (int k = 0; k < KF; k++) p[k] += pe[k] / n;
         }

@@ -8,22 +8,31 @@
   const svg = (k) => `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round">${IC[k]}</svg>`;
   const b = document.createElement('header'); b.className = 'barra'; b.id = 'barra';
   b.innerHTML = `<div class="b-arrasta"><span class="b-nome">FAH</span></div>
+    <div class="b-fx" id="b-fx" hidden></div>
     <button class="b-cel" id="b-min" data-dica="MINIMIZAR|Clique: esconde na barra de tarefas">${svg('min')}</button>
     <button class="b-cel b-max" id="b-max" data-dica="MAXIMIZAR|Clique: tela cheia ou volta ao tamanho|Segure 1 s: troca entre Máx. 1440 × 810 e Mín. 1080 × 608">${svg('max')}<i class="b-enche"></i></button>
     <button class="b-cel b-fechar" id="b-fechar" data-dica="FECHAR|Clique: esconde perto do relógio, o som continua|Segure 1 s: sai do FAH">${svg('fechar')}<i class="b-enche"></i></button>`;
   document.getElementById('app').prepend(b);
   const arr = b.querySelector('.b-arrasta');
-  arr.addEventListener('mousedown', (e) => { if (e.button === 0 && e.detail === 1) manda('arrastar'); });
-  arr.addEventListener('dblclick', () => manda('maximizar'));
+  arr.addEventListener('mousedown', (e) => { if (e.button === 0 && e.detail === 1 && !e.target.dataset.ht) manda('arrastar'); });
+  arr.addEventListener('dblclick', (e) => { if (!e.target.dataset.ht) manda('maximizar'); });
   b.querySelector('#b-min').onclick = () => manda('minimizar');
   const mx = b.querySelector('#b-max');
-  addEventListener('fah:janela', (e) => { mx.firstElementChild.outerHTML = svg(e.detail.max ? 'rest' : 'max'); if (e.detail.tam) App.estado.tam = e.detail.tam; });
+  // 25/11: left/right/bottom resize = Windows' own invisible borders OUTSIDE the page (JanelaSemMoldura.cs), nothing over the page.
+  // Top edge (the page's top is the window's top) = 5 physical px strip inside the drag area only (never over the caption buttons
+  // or over anything opened above the bar), top-left corner 10 px; off when maximized
+  const ED = { n: 12, no: 13 };
+  const bordas = Object.keys(ED).map((k) => { const i = document.createElement('i'); i.className = 'redim r-' + k; i.dataset.ht = ED[k]; arr.append(i); return i; });
+  const espessura = () => document.documentElement.style.setProperty('--redim', 5 / devicePixelRatio + 'px'); espessura(); addEventListener('resize', espessura);
+  bordas.forEach((i) => i.addEventListener('pointerdown', (e) => { if (e.button === 0 && wv) { e.preventDefault(); e.stopPropagation(); wv.postMessage({ tipo: 'redim', ht: +i.dataset.ht }); } }));
+  addEventListener('fah:janela', (e) => { bordas.forEach((i) => { i.hidden = !!e.detail.max; }); mx.firstElementChild.outerHTML = svg(e.detail.max ? 'rest' : 'max'); if (e.detail.tam) App.estado.tam = e.detail.tam; });
   // hold 1 s = long action, release early = click action
-  const segurar = (f, clique, longo) => { let t0 = 0, raf = 0;
-    const solta = (cancela) => { cancelAnimationFrame(raf); f.classList.remove('segura'); f.style.setProperty('--p', 0); if (!cancela && t0) clique(); t0 = 0; };
-    f.addEventListener('pointerdown', (e) => { if (e.button !== 0) return; f.setPointerCapture(e.pointerId); t0 = performance.now(); f.classList.add('segura');
-      const passo = () => { const p = Math.min(1, (performance.now() - t0) / 1000); f.style.setProperty('--p', p);
-        if (p >= 1) { t0 = 0; f.classList.remove('segura'); f.style.setProperty('--p', 0); longo(); return; } raf = requestAnimationFrame(passo); }; raf = requestAnimationFrame(passo); });
+  const segurar = (f, clique, longo) => { let t0 = 0, tm = 0;
+    const limpa = () => f.classList.remove('segura');
+    const solta = (cancela) => { clearTimeout(tm); limpa(); if (!cancela && t0) clique(); t0 = 0; };
+    f.addEventListener('pointerdown', (e) => { if (e.button !== 0) return; f.setPointerCapture(e.pointerId); t0 = 1; f.classList.add('segura');
+      // 25/11: the fill is a CSS transition (1 s); the action waits 0.25 s more so the full frame is really on screen before the window goes
+      tm = setTimeout(() => { t0 = 0; tm = setTimeout(() => { longo(); tm = setTimeout(limpa, 400); }, 250); }, 1000); });
     f.addEventListener('pointerup', () => t0 && solta(false));
     f.addEventListener('pointercancel', () => solta(true));
     f.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); clique(); } }); };
@@ -31,10 +40,13 @@
   segurar(b.querySelector('#b-fechar'), () => manda('esconder'), () => manda('sair'));
   // tip after resting 0.6 s
   const dica = document.createElement('div'); dica.className = 'b-dica'; document.body.append(dica); let td = 0;
-  b.querySelectorAll('[data-dica]').forEach((el) => {
-    el.addEventListener('mouseenter', () => { clearTimeout(td); td = setTimeout(() => { const [t, ...l] = el.dataset.dica.split('|');
+  // delegated (14/12): the Início buttons in #b-fx are redrawn often, so the tip follows whatever [data-dica] is under the pointer
+  let sobre = null;
+  const fecha = () => { clearTimeout(td); dica.classList.remove('on'); };
+  b.addEventListener('mouseover', (e) => { const el = e.target.closest('[data-dica]'); if (el === sobre) return; fecha(); sobre = el; if (!el) return;
+    td = setTimeout(() => { if (!el.isConnected) return; const [t, ...l] = el.dataset.dica.split('|');
       dica.innerHTML = `<b>${t}</b>${l.map((x) => `<span>${x}</span>`).join('')}`; const r = el.getBoundingClientRect();
       dica.style.top = r.bottom + 6 + 'px'; dica.style.right = Math.max(6, innerWidth - r.right) + 'px'; dica.classList.add('on'); }, 600); });
-    el.addEventListener('mouseleave', () => { clearTimeout(td); dica.classList.remove('on'); });
-    el.addEventListener('pointerdown', () => { clearTimeout(td); dica.classList.remove('on'); }); });
+  b.addEventListener('mouseleave', () => { sobre = null; fecha(); });
+  b.addEventListener('pointerdown', fecha);
 })();

@@ -1,4 +1,4 @@
-// 08/11 user: ONE spatial engine for Som 7.1 and Estéreo+; each mode only picks its speakers. Linked into Efeitos (Estéreo+ v5).
+// 08/11 user: ONE spatial engine for Som 7.1 and Estéreo+; each mode only picks its speakers. Front of Estéreo+ v5 too.
 //   Layout  = speaker order [L, R, C] + (Leque) the 6 fan speakers + extras (7.1: BL BR SL SR). Responses = raw HRTF + ground bounce, flat
 //             gain (Brir Neutro), no halo, built by Respostas for both modes.
 //   Frente  = the approved front stage: what L/R carry goes PLAIN to the ears as M + la·S (delayed to meet the HRTF center peak), only cx·S
@@ -21,10 +21,11 @@ public static class Cena
     /// <summary>All speakers of a layout: [speaker][ear][tap], raw HRTF + flat gain, no halo; the center is index 2 (AtrasoCentro = its peak).
     /// refGanho = layout whose flat gain is kept (speaker 0 energy matched to it; Estéreo+ keeps the gain of its [-30,30,0] trio); null = own.
     /// fixarCentro = false (Fonte3D): the engine's static Brir.AtrasoCentro stays; the center peak is measured here.</summary>
-    public static (double[][][] Resp, int AtrasoCentro) Respostas(double[] angulos, double[]? refGanho, bool fixarCentro = true)
+    /// elev (optional, per speaker, degrees up) = height speakers (08/11 Fonte3D "Caixas no alto"); null = ear height.
+    public static (double[][][] Resp, int AtrasoCentro) Respostas(double[] angulos, double[]? refGanho, bool fixarCentro = true, double[]? elev = null)
     {
         double[][][]? refR = refGanho == null ? null : Brir.Caixas(refGanho, true, 0, halo: false, fixarCentro).Resp;
-        var (resp, _) = Brir.Caixas(angulos, true, 0, halo: false, fixarCentro);
+        var (resp, _) = Brir.Caixas(angulos, true, 0, halo: false, fixarCentro, elev);
         int atraso = fixarCentro ? Brir.AtrasoCentro : Pico(resp[2]);
         if (refR != null)
         {

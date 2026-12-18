@@ -1,13 +1,17 @@
 // Screen: detail of one module. Generic shell (header + on/off); body comes from App.detalhe(id) registered by modulos/*.js.
 (() => {
   const css = `
-  .tela.t-mod{display:flex;flex-direction:column;overflow:hidden;padding:20px 40px}
-  .t-mod header{display:flex;align-items:center;gap:14px;margin-bottom:16px;flex:none}
-  .t-mod .volta{border:0;background:none;color:var(--ac);font-size:26px;cursor:pointer;display:grid;place-items:center;padding:0 4px}
+  .tela.t-mod{display:flex;flex-direction:column;overflow-x:hidden;overflow-y:auto;padding:20px 40px var(--folga-dock)}
+  .t-mod header{display:flex;align-items:center;gap:14px;margin-bottom:16px;flex:none;max-width:1360px;width:100%;align-self:center}
+  @media (max-height:700px){.tela.t-mod{padding-top:14px}.t-mod header{margin-bottom:12px}.t-mod .painel{padding:14px 18px}.t-mod .painel h4{margin-bottom:8px}}
+  .t-mod .volta{border:0;background:none;color:var(--ac);font-size:26px;cursor:pointer;display:grid;place-items:center;width:40px;height:40px;border-radius:8px;padding:0;transition:background .2s}.t-mod .volta:hover{background:var(--controle)}
   .t-mod h2{margin:0;font-size:var(--t-tela);font-weight:700;letter-spacing:-.5px}
   .t-mod .sub{color:var(--fg2);font-size:13px}
   .t-mod header .c-switch{margin-left:auto}
-  .t-mod .corpo{max-width:1200px;width:100%;flex:1;min-height:0;display:flex;flex-direction:column}
+  .t-mod .cab-x{flex:1;min-width:0;display:flex;justify-content:flex-end}.t-mod .cab-x:empty{display:none}
+  .t-mod .cab-x:not(:empty)~.c-switch{margin-left:0}
+  .t-mod .cab-x{transition:.3s}.t-mod.off .cab-x{opacity:.35;filter:grayscale(1);pointer-events:none}
+  .t-mod .corpo{max-width:1360px;width:100%;align-self:center;flex:1 1 0;min-height:var(--corpo-min,400px);display:flex;flex-direction:column}
   .t-mod .corpo>*{flex:1;min-height:0}
   .painel{background:var(--bg2);border-radius:var(--r-card);padding:18px 20px}
   .painel h4{margin:0 0 12px;font-size:13px;font-weight:600;color:var(--fg2);text-transform:uppercase;letter-spacing:.4px}
@@ -15,7 +19,7 @@
   .tela.voa{transition:none!important;z-index:2}.tela.voa.fora{opacity:1;transform:none}
   .voo{position:absolute;inset:0;z-index:45;pointer-events:none;overflow:hidden}
   .voo.fundo{z-index:1}.voo.fundo *{animation:none!important;transition:none!important}.voo.fundo [data-voa]{visibility:hidden}
-  .t-inicio .no.pousa{visibility:hidden;transform:none;box-shadow:none;background:var(--bg2)}`;
+  .t-inicio .tile.pousa{visibility:hidden;transform:none;box-shadow:none;background:var(--bg2)}`;
   document.head.insertAdjacentHTML('beforeend', `<style>${css}</style>`);
   // card -> screen flight (28/10, user): the Início card grows into this screen and its pieces (icon, name, switch, drawings)
   // fly to their big versions; back = the reverse. origem = { id, caixa, pecas:[{alvo, de, src}] } from inicio.js, coords relative to #palco.
@@ -35,13 +39,14 @@
   // copy of one card piece standing at box r, with the card's look (its styles depend on card ancestors, opacity/filter included)
   function copia(src, r, camada) { const c = src.cloneNode(true), cs = getComputedStyle(src), w = document.createElement('div');
     for (const k of ['font', 'color', 'backgroundColor', 'backgroundImage', 'borderRadius', 'boxShadow', 'whiteSpace']) c.style[k] = cs[k];
-    let op = 1; const fl = []; for (let e = src; e; e = e.parentElement) { const s = getComputedStyle(e); op *= +s.opacity; if (s.filter !== 'none') fl.unshift(s.filter); if (e.classList.contains('no')) break; }
+    let op = 1; const fl = []; for (let e = src; e; e = e.parentElement) { const s = getComputedStyle(e); op *= +s.opacity; if (s.filter !== 'none') fl.unshift(s.filter); if (e.classList.contains('tile')) break; }
     Object.assign(c.style, { margin: 0, width: '100%', height: '100%', position: 'relative', overflow: 'hidden', animation: 'none', transition: 'none', opacity: op, filter: fl.join(' ') || 'none' });
     w.style.cssText = `position:absolute;left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px;transform-origin:0 0`; w.append(c); camada.append(w); return w; }
   // frozen copy of the whole card at its place (same board classes so the Início styles match), just under this screen
   function fundoDe(card, el, comPose) { const f = document.createElement('div'), b = document.createElement('div'), c = card.cloneNode(true), cs = getComputedStyle(card);
     f.className = 't-inicio voo fundo'; b.className = card.closest('.b').className; c.classList.remove('pousa');
-    if (comPose) for (const k of ['transform', 'boxShadow', 'backgroundColor']) c.style[k] = cs[k];
+    const r = rel(card, palco()); Object.assign(c.style, { position: 'absolute', left: r.x + 'px', top: r.y + 'px', width: r.w + 'px', height: r.h + 'px', margin: 0 });   // tiles flow in a grid: pin the copy where the block is
+    if (comPose) for (const k of ['boxShadow', 'backgroundColor']) c.style[k] = cs[k];
     b.append(c); f.append(b); el.before(f); return f; }
   // transform that puts box b over box a (small pieces = text, icons, switch: keep proportions)
   const mapa = (a, b) => `translate(${a.x - b.x}px,${a.y - b.y}px) ` + (Math.min(a.h, b.h) < 30 ? `scale(${a.h / b.h})` : `scale(${a.w / b.w},${a.h / b.h})`);
@@ -89,11 +94,13 @@
     montar(el, { id, lado, de, origem: o }) {
       tela = el; origem = o || null;
       App.estado.moduloDe = de || 'dispositivo';
+      App.estado.moduloAtual = id;
       const m = App.modulosDo(lado).find((x) => x.id === id), d = App.detalhePor(id), lig = App.estado.ligado;
-      el.style.setProperty('--ac', `var(--${lado})`); el.classList.toggle('off', lig[id] === false);
-      el.innerHTML = `<header><button class="volta" title="Voltar (Esc)">${UI.ico('volta')}</button>${UI.icone(m.icone, 44, `var(--${lado}-ic)`)}
-        <div><h2>${m.nome}</h2><div class="sub">${m.desc}</div></div>${UI.switch(lig[id] !== false, { det: id })}</header><div class="corpo"></div>`;
-      el.querySelector('.volta').onclick = () => App.ir(App.estado.moduloDe, { lado, volta: id });
+      el.style.setProperty('--ac', `var(--${lado})`); el.classList.toggle('off', !m.semChave && lig[id] === false);   // semChave: no on/off, 0 = off
+      const eqTela = id === 'eq' || id === 'eqmic';   // 14/12 (user): the Equalizador is a dock tab, no back arrow (Esc still goes back)
+      el.innerHTML = `<header>${eqTela ? '' : `<button class="volta" title="Voltar (Esc)">${UI.ico('volta')}</button>`}${UI.icone(m.icone, 44, `var(--${lado}-ic)`)}
+        <div><h2>${m.nome}</h2><div class="sub">${m.desc}</div></div><div class="cab-x"></div>${m.semChave ? '' : UI.switch(lig[id] !== false, { det: id })}</header><div class="corpo"></div>`;
+      const vb = el.querySelector('.volta'); if (vb) vb.onclick = () => App.ir(App.estado.moduloDe, { lado, volta: id });
       el.onclick = null;
       el.oncontextmenu = null;
       el.removeEventListener('c:mudou', el._h);
@@ -101,6 +108,12 @@
       d.montar(el.querySelector('.corpo'));
       abre(el, origem);
     } });
+  // Equalizador side swap (dock button clicked again): same screen, the other EQ (Som "eq" / Mic "eqmic"), body slides to the new side (250 ms)
+  const EQS = { som: 'eq', mic: 'eqmic' };
+  addEventListener('fah:vista', (e) => { const s = App.estado; if (e.detail.aba !== 'eq' || s.tela !== 'modulo' || !Object.values(EQS).includes(s.moduloAtual)) return;
+    const lado = e.detail.lado, dir = lado === 'mic' ? 1 : -1;
+    App.ir('modulo', { id: EQS[lado], lado, de: s.moduloDe });
+    if (!quieto.matches && tela) [tela.querySelector('header'), tela.querySelector('.corpo')].forEach((x) => x?.animate([{ opacity: 0, transform: `translateX(${dir * 40}px)` }, { opacity: 1, transform: 'none' }], { duration: 250, easing: cor('--curva') })); });
   // Esc inside a module goes back to where it was opened from (Início path or its side)
   const antes = App.voltar; App.voltar = () => (App.estado.tela === 'modulo' ? App.ir(App.estado.moduloDe || 'dispositivo', { lado: App.estado.ultimoLado, volta: true }) : antes());
 })();

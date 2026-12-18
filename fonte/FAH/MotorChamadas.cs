@@ -26,6 +26,20 @@ sealed partial class Motor
 
     void VigiarChamadas() => vigiaChamadas = new(_ => Chamar(), null, 1000, 2000);
 
+    /// <summary>04/12 "Limpar som das chamadas" needs a third cable line (calls -> that line -> FAH cleans -> real output). Answers
+    /// "chamadaslimpas" {pode, linha}: pode = a free pair exists. Only reads the devices.</summary>
+    public void StatusChamadasLimpas() => Task.Run(() =>
+    {
+        try
+        {
+            var som = Cabo?.Cabo; var mic = caboMic ?? Cabos.DetectarMic(som).Cabo;
+            var s = Cabos.DetectarSobra(som, mic);
+            Log("chamadas limpas: " + (s == null ? "sem linha livre (precisa de mais um cabo virtual)" : "linha livre " + s.Tocar.Nome));
+            Enviar("chamadaslimpas", new { pode = s != null, linha = s?.Tocar.Nome });
+        }
+        catch (Exception e) { Log("chamadas limpas: " + e.Message); }
+    });
+
     readonly HashSet<uint> recusadas = [];                        // helper processes Windows refuses (E_INVALIDARG): skipped, no log spam
 
     void Chamar()

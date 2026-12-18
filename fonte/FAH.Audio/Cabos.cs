@@ -143,8 +143,41 @@ public static class Cabos
             var c = Par(marca, ativos, PreferidosMic);
             if (c != null) return new("achou", c, marca, [], "");
         }
+        // no active pair: a pair with disabled sides that FAH can turn on to use (user 13/11: turn on only what will be used)
+        foreach (var (marca, e) in Familias)
+        {
+            if (marca == "Voicemeeter") continue;
+            var fam = pontas.Where(p => e(p.Interface) && p.Estado is DeviceState.Active or DeviceState.Disabled && !fora.Contains(p.Id)).ToList();
+            if (Par(marca, fam, PreferidosMic) is not { } c || c.Tocar.Id == c.Captar.Id) continue;
+            var off = fam.Where(p => p.Estado == DeviceState.Disabled && (p.Id == c.Tocar.Id || p.Id == c.Captar.Id)).ToList();
+            if (off.Count > 0) return new("desativado", null, marca, [.. off.Select(p => $"{p.Desc} na seção {(p.Saida ? "Saída" : "Entrada")}")], "", null, [.. off.Select(p => p.Id)]);
+        }
         return new("falta", null, null, [], "nenhum segundo cabo virtual ligado (o microfone do FAH usa a Line 2 do Virtual Audio Cable)")
             { PodeLite = !pontas.Any(p => Familia(p.Interface) == "Virtual Audio Cable") };
+    }
+
+    /// <summary>04/12 "Limpar som das chamadas": a THIRD active pair of a cable driver, used by neither Som nor the mic (null = none).
+    /// Only reads; FAH never adds lines to the driver (VAC lines are added in its control panel, as admin).</summary>
+    public static Cabo? DetectarSobra(Cabo? som, Cabo? mic, int limiteMs = 3000)
+    {
+        Cabo? r = null;
+        var th = new Thread(() => { try { r = EscolherSobra(Listar(), som, mic); } catch { } }) { IsBackground = true, Name = "cabos-sobra" };
+        th.SetApartmentState(ApartmentState.MTA); th.Start();
+        th.Join(limiteMs);
+        return r;
+    }
+
+    public static Cabo? EscolherSobra(List<Ponta> pontas, Cabo? som, Cabo? mic)
+    {
+        var fora = new HashSet<string>();
+        foreach (var c in new[] { som, mic }) if (c != null) { fora.Add(c.Tocar.Id); fora.Add(c.Captar.Id); }
+        foreach (var (marca, e) in Familias)
+        {
+            if (marca == "Voicemeeter") continue;
+            var ativos = pontas.Where(p => !Sobra(p) && e(p.Interface) && p.Estado == DeviceState.Active && !fora.Contains(p.Id)).ToList();
+            if (ativos.Count > 0 && Par(marca, ativos, []) is { Loopback: false } c) return c;
+        }
+        return null;
     }
 
     static List<Ponta> Listar()
@@ -192,7 +225,8 @@ public static class Cabos
                     var par = Par(marca, fam.Where(p => p.Estado is DeviceState.Active or DeviceState.Disabled).ToList(), Preferidos);
                     var falta = (par == null ? off.Where(p => p.Estado == DeviceState.Disabled) : off.Where(p => p.Id == par.Tocar.Id || p.Id == par.Captar.Id)).ToList();
                     marcaDesligada = marca; desligados.AddRange(Ordem(marca, falta).Select(p => $"{p.Desc} na seção {(p.Saida ? "Saída" : "Entrada")}").Distinct().Take(2));
-                    idsDes = [.. Ordem(marca, falta).GroupBy(p => $"{p.Desc} na seção {(p.Saida ? "Saída" : "Entrada")}").Take(2).Select(g => g.First().Id)];
+                    // only a pair FAH will really use gets turned on (user 13/11): no pair = nothing turned on, the veil names what is off
+                    if (par != null) idsDes = [.. Ordem(marca, falta).GroupBy(p => $"{p.Desc} na seção {(p.Saida ? "Saída" : "Entrada")}").Take(2).Select(g => g.First().Id)];
                     if (par != null && par.Tocar.Id != par.Captar.Id && falta.Count == 1) ligar = falta[0].Id;   // Voicemeeter's loopback has one endpoint: no "other side"
                 }
             }

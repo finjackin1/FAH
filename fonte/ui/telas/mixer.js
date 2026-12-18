@@ -27,26 +27,28 @@
   if (!real && tem('bypass')) App.estado.bypass = { som: ['tv', 'fone'], mic: ['micfone', 'cam'], ativos: ['som|tv', 'mic|micfone'] };
 
   document.head.insertAdjacentHTML('beforeend', `<style>
-  .t-mesa{overflow-anchor:none;overflow-x:hidden;display:flex;flex-direction:column;align-items:flex-start;gap:16px;padding-bottom:12px!important}
+  .t-mesa{overflow-anchor:none;overflow-x:hidden;display:flex;flex-direction:column;align-items:flex-start;gap:16px;padding-bottom:16px!important}
   /* divider in the middle. Sound devices start at the left edge, mic devices end at the right edge; too many = the strip scrolls (wheel too),
      faded edge where more hide. Each side's Windows default is no card: it is the banner hanging from the top of the divider, its edge 2px
      off it, with the device drawn on the cloth (no box: programs on the default are the row below) */
-  .t-mesa .mesa{overflow-x:clip;flex:none;align-self:stretch;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);padding:4px 4px 8px;margin:-4px -4px 0;box-sizing:border-box;--bw:136px}
-  .t-mesa .lado{position:relative;display:flex;flex-direction:column;gap:12px;min-width:0}
+  /* no vertical scroll (04/12): the strips take the height left over, the program rows below keep their natural size */
+  .t-mesa .mesa{overflow-x:clip;flex:1 1 0;min-height:0;align-self:stretch;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr);padding:4px 4px 8px;margin:-4px -4px 0;box-sizing:border-box;--bw:136px}
+  .t-mesa .lado{position:relative;display:flex;flex-direction:column;gap:12px;min-width:0;min-height:0}
+  .t-mesa h3{flex:none}
   .t-mesa .lado:first-child{padding-right:40px;border-right:1px solid var(--linha)}.t-mesa .lado+.lado{padding-left:40px;align-items:flex-end}
-  .t-mesa .lado.com-band{min-height:422px}.t-mesa .lado.com-band:first-child{padding-right:calc(var(--bw) + 30px)}.t-mesa .lado.com-band:last-child{padding-left:calc(var(--bw) + 30px)}
-  .t-mesa .outros{position:relative;display:flex;gap:12px;max-width:calc(100% + 8px);min-width:0;box-sizing:border-box;overflow-x:auto;overflow-y:hidden;padding:6px 4px 10px;margin:-6px -4px -10px}
+  .t-mesa .lado.com-band:first-child{padding-right:calc(var(--bw) + 30px)}.t-mesa .lado.com-band:last-child{padding-left:calc(var(--bw) + 30px)}
+  .t-mesa .outros{flex:1 1 0;min-height:0;position:relative;display:flex;gap:12px;max-width:calc(100% + 8px);min-width:0;box-sizing:border-box;overflow-x:auto;overflow-y:hidden;padding:6px 4px 10px;margin:-6px -4px -10px}
   .t-mesa .outros.mais-e{-webkit-mask-image:linear-gradient(to right,transparent,#000 40px)}.t-mesa .outros.mais-d{-webkit-mask-image:linear-gradient(to left,transparent,#000 40px)}
   .t-mesa .outros.mais-e.mais-d{-webkit-mask-image:linear-gradient(to right,transparent,#000 40px calc(100% - 40px),transparent)}
   .t-mesa.quieto .tira{animation:none}.t-mesa.quieto .band,.t-mesa.quieto .band *{transition:none!important}
   .t-mesa h3{display:flex;align-items:center;gap:12px;font-size:var(--t-grupo);font-weight:700;letter-spacing:-.4px;margin:0;height:30px}
-  .t-mesa .tiras{display:flex;gap:16px;min-width:0}.t-mesa .sem{width:112px;height:380px;box-sizing:border-box;border-radius:var(--r-grupo);box-shadow:inset 0 0 0 1.5px var(--linha);display:grid;place-items:center;text-align:center;font-size:12px;color:var(--fg3);padding:8px}
-  .t-mesa .tira{position:relative;width:112px;height:380px;box-sizing:border-box;background:var(--bg2);border-radius:var(--r-grupo);padding:16px 8px 8px;display:flex;flex-direction:column;align-items:center;gap:8px;
+  .t-mesa .tiras{display:flex;gap:16px;min-width:0}.t-mesa .sem{width:112px;flex:1 1 0;min-height:0;box-sizing:border-box;border-radius:var(--r-grupo);box-shadow:inset 0 0 0 1.5px var(--linha);display:grid;place-items:center;text-align:center;font-size:12px;color:var(--fg3);padding:8px}
+  .t-mesa .tira{position:relative;flex:none;width:112px;height:100%;box-sizing:border-box;background:var(--bg2);border-radius:var(--r-grupo);padding:16px 8px 8px;display:flex;flex-direction:column;align-items:center;gap:8px;
     box-shadow:inset 0 0 0 2px transparent;transition:box-shadow .2s,background .2s,opacity .25s,transform .25s var(--curva);animation:msEntra .4s var(--curva) both}
   @keyframes msEntra{from{opacity:0;transform:translateY(10px)}}
   .t-mesa .tira b{font-size:13px;font-weight:600;text-align:center;line-height:16px;height:32px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;word-break:break-word;padding:0 4px}
   .t-mesa .tira .pd{height:16px;font-size:11px;font-weight:600;color:var(--ac)}
-  .t-mesa .fd{flex:1;display:flex;gap:12px;align-items:stretch;padding:8px 0}
+  .t-mesa .fd{flex:1;min-height:0;display:flex;gap:12px;align-items:stretch;padding:8px 0}
   .t-mesa .vf{position:relative;width:28px;cursor:ns-resize;touch-action:none}
   .t-mesa .vf::before{content:"";position:absolute;left:12px;width:4px;top:0;bottom:0;border-radius:2px;background:var(--controle-forte)}
   .t-mesa .vf .nv{position:absolute;left:12px;width:4px;bottom:0;border-radius:2px;background:var(--ac)}
@@ -57,43 +59,29 @@
   .t-mesa .med i::before{content:"";position:absolute;left:-1px;right:-1px;height:2px;bottom:calc(var(--pk,0)*100%);background:var(--fg2);border-radius:1px;opacity:min(1,calc(var(--pk,0)*40))}
   .t-mesa .vl{font-size:13px;color:var(--fg2);font-variant-numeric:tabular-nums;height:16px}
   .t-mesa .bts{display:flex;gap:8px}
-  .t-mesa .eng{border:0;width:28px;height:28px;border-radius:50%;background:var(--controle);color:var(--fg2);cursor:help;display:grid;place-items:center;padding:0}
+  .t-mesa .eng{border:0;width:32px;height:32px;border-radius:50%;background:var(--controle);color:var(--fg2);cursor:help;display:grid;place-items:center;padding:0}
   .t-mesa .eng:hover,.t-mesa .eng:focus-visible{color:var(--fg)}.t-mesa .eng svg{width:15px;height:15px}
   /* Windows default = war banner (Elden Ring style): soft green cloth with gold embroidered border and damask, torn swallowtail, hung from a gold
      crossbar at the top of the divider, ~78% of its height. The device is drawn on it: gold emblem, cream name, gold-thread fader/meter, ringed buttons.
      Default changes: the cloth rolls up with the old device and falls with the new one */
-  .t-mesa .tira.band{position:absolute;top:0;width:var(--bw);height:372px;padding:0;background:none;border-radius:0;box-shadow:none;animation:none;z-index:2;pointer-events:none}
+  .t-mesa .tira.band{position:absolute;top:0;width:var(--bw);padding:0;background:none;border-radius:0;box-shadow:none;animation:none;z-index:2;pointer-events:none}
   .t-mesa .lado:first-child .band{right:2px}.t-mesa .lado:last-child .band{left:2px}
-  .t-mesa .estandarte{position:absolute;inset:0;pointer-events:none;filter:drop-shadow(0 6px 6px rgba(0,0,0,.5));transition:filter .2s}
-  .t-mesa .estandarte .varao{position:absolute;left:4px;right:4px;top:0;height:5px;border-radius:2px;background:linear-gradient(#fbe7a6,#c9a24a 55%,#6e5218);animation:bdVarao .35s var(--curva) both}
-  @keyframes bdVarao{from{opacity:0;transform:scaleX(.6)}}
-  .t-mesa .estandarte .varao::before,.t-mesa .estandarte .varao::after{content:"";position:absolute;top:-1.5px;left:-4px;width:8px;height:8px;transform:rotate(45deg);border-radius:1px;background:linear-gradient(135deg,#fff3c4,#c9a24a 50%,#5e4513)}
-  .t-mesa .estandarte .varao::after{left:auto;right:-4px}
-  /* the device is sewn on the cloth (29/10): .pano = cloth + device, so both roll up, fall and sway together */
-  .t-mesa .estandarte .pano{position:absolute;left:0;right:0;top:3px;bottom:0;transform:scaleY(0);transform-origin:top;transition:transform .4s cubic-bezier(.55,0,.8,.2)}
-  .t-mesa .band.desce .estandarte .pano{transform:none;transition:transform 1s .1s cubic-bezier(.3,1.35,.55,1)}
-  .t-mesa .estandarte .brisa{position:absolute;inset:0;transform-origin:50% 0}
-  /* sway = JS weather (sopra): each banner calm / breeze / gusts for random stretches; they may overlap, the last one under the mouse stays in front */
+  /* Windows default (15/11, option D): same card as the others + side-color bar on top + PADRÃO pill. Changing default: old card fades up, new one drops in */
+  .t-mesa .tira.band{height:calc(100% - 42px)}   /* same height as the other strips (side title 30 + gap 12) */
+  .t-mesa .estandarte{position:absolute;inset:0;pointer-events:none}
+  .t-mesa .estandarte .varao,.t-mesa .estandarte .brisa>svg{display:none}
+  .t-mesa .estandarte .pano{position:absolute;inset:0;border-radius:var(--r-grupo);background:var(--bg2);overflow:hidden;box-shadow:0 8px 20px rgba(0,0,0,.35);opacity:0;transform:translateY(-10px);transition:opacity .25s,transform .3s var(--curva),background .2s}
+  .t-mesa .estandarte .pano::before{content:"";position:absolute;left:0;right:0;top:0;height:4px;background:var(--ac);z-index:1}
+  .t-mesa .band.desce .estandarte .pano{opacity:1;transform:none;transition:opacity .35s .05s,transform .45s .05s var(--curva),background .2s}
+  .t-mesa .estandarte .brisa{position:absolute;inset:0;transform:none!important}
   .t-mesa .band.frente{z-index:3}
-  .t-mesa .estandarte .brisa>svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
-  .t-mesa .bd-cont{position:absolute;left:0;right:0;top:15px;height:288px;display:flex;flex-direction:column;align-items:center;gap:4px;padding:0 14px;box-sizing:border-box}
+  .t-mesa .bd-cont{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;gap:8px;padding:16px 8px 8px;box-sizing:border-box}
   .t-mesa .band.desce .bd-cont{pointer-events:auto}
-  .t-mesa .bd-emb{flex:none;width:44px;height:44px;border-radius:50%;display:grid;place-items:center;color:#f3dc9a;background:radial-gradient(circle at 50% 35%,#356b4b,#1d3f2b);
-    box-shadow:inset 0 0 0 1.5px #c9a24a,inset 0 0 0 4px rgba(0,0,0,.3),inset 0 0 0 5px rgba(233,207,130,.35),0 2px 5px rgba(0,0,0,.45)}
-  .t-mesa .bd-emb svg{width:24px;height:24px;filter:drop-shadow(0 1px 0 rgba(0,0,0,.7))}
-  .t-mesa .band b{margin-top:4px;color:#fbf1cf;text-shadow:0 1px 2px rgba(0,0,0,.75);max-width:100%;box-sizing:border-box}
-  .t-mesa .band .pd{height:12px;font-size:9px;font-weight:700;letter-spacing:1.4px;color:#e9cf82;text-shadow:0 1px 2px rgba(0,0,0,.7)}
-  .t-mesa .band .fd{padding:6px 0 4px;gap:10px}
-  .t-mesa .band .vf::before{background:rgba(0,0,0,.42);box-shadow:0 0 0 1px rgba(233,207,130,.4)}.t-mesa .band .vf .nv{background:linear-gradient(to top,#a8832f,#f6df9a)}
-  .t-mesa .band .vf .bt{background:linear-gradient(#fbe7a6,#c9a24a 60%,#8a6a24);box-shadow:0 1px 3px rgba(0,0,0,.6),inset 0 0 0 1px rgba(255,255,255,.3)}
-  .t-mesa .band .med i{background:rgba(0,0,0,.42);box-shadow:0 0 0 1px rgba(233,207,130,.28)}
-  .t-mesa .band .bts{align-items:center;gap:6px}.t-mesa .band .vl{width:40px;text-align:center;color:#fbf1cf;text-shadow:0 1px 2px rgba(0,0,0,.7);height:auto}
-  .t-mesa .band .c-mudo,.t-mesa .band .eng{background:rgba(0,0,0,.3);color:#f3dc9a;box-shadow:inset 0 0 0 1.2px rgba(233,207,130,.6)}
-  .t-mesa .band .c-mudo:hover,.t-mesa .band .eng:hover,.t-mesa .band .eng:focus-visible{background:rgba(0,0,0,.48);color:#fff}.t-mesa .band .c-mudo.on{background:var(--perigo);color:#fff;box-shadow:none}
-  .t-mesa .bd-fixos{display:flex;gap:3px;flex:none}.t-mesa .bd-fixos .mx-av{background:rgba(0,0,0,.35);color:#fbf1cf;box-shadow:inset 0 0 0 1px rgba(233,207,130,.5)}
-  /* dragging a pinned program: the banner takes it (= back to the default, like the row) */
-  .t-mesa.arr .band.alvo .estandarte{filter:drop-shadow(0 0 5px rgba(246,223,154,.55)) drop-shadow(0 6px 6px rgba(0,0,0,.5))}
-  .t-mesa.arr .band.sobre .estandarte{filter:drop-shadow(0 0 12px rgba(246,223,154,.95)) drop-shadow(0 6px 6px rgba(0,0,0,.5))}
+  .t-mesa .bd-emb{flex:none;display:grid;place-items:center}
+  .t-mesa .band .pd{height:auto;font-size:10px;font-weight:800;letter-spacing:1px;line-height:1;padding:3px 7px;border-radius:5px;background:var(--ac);color:var(--bg)}
+  .t-mesa .bd-fixos{display:flex;gap:3px;flex:none}
+  .t-mesa.arr .band.alvo .pano{box-shadow:inset 0 0 0 2px var(--ac),0 8px 20px rgba(0,0,0,.35)}
+  .t-mesa.arr .band.sobre .pano{box-shadow:inset 0 0 0 2px var(--ac),0 8px 20px rgba(0,0,0,.35);background:var(--bg2-hover)}
   .t-mesa .pdb{border:0;padding:0;background:none;border-radius:var(--r-icone);cursor:pointer;display:block}.t-mesa .pdb:focus-visible{outline:0}
   .t-mesa .pdb:hover .icone,.t-mesa .pdb:focus-visible .icone{animation:pdPulsa 1.6s ease-in-out infinite}
   @keyframes pdPulsa{0%,100%{box-shadow:0 0 0 2px color-mix(in srgb,var(--ok) 22%,transparent),0 0 6px color-mix(in srgb,var(--ok) 12%,transparent)}50%{box-shadow:0 0 0 4px color-mix(in srgb,var(--ok) 42%,transparent),0 0 16px color-mix(in srgb,var(--ok) 30%,transparent)}}
@@ -116,14 +104,18 @@
   .t-mesa.arr .tira.sobre .cx{background:var(--ac);color:#fff;transform:scale(1.08)}
   .t-mesa.arr .tira.nao{opacity:.35}
   /* programs making sound now, each under its own side (29/10): playing on the left, listening to the mic on the right */
-  .t-mesa .agoras{flex:1 1 0;min-height:150px;align-self:stretch;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px}
+  .t-mesa .agoras{flex:none;align-self:stretch;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px}
   .t-mesa .agora{display:flex;flex-direction:column;align-items:center;gap:8px;min-width:0;min-height:0;padding:12px 0 4px;margin:-12px 0 -4px;border-radius:var(--r-grupo);transition:box-shadow .2s,background .2s}
   .t-mesa .agora h4{margin:0;font-size:12px;font-weight:500;color:var(--fg3);transition:color .2s}
   /* dragging a pinned program: the row takes it back (= follows the default again) */
   .t-mesa.arr .agora.alvo{box-shadow:inset 0 0 0 1.5px var(--ac)}.t-mesa.arr .agora.alvo h4{color:var(--ac)}.t-mesa.arr .agora.sobre{background:var(--bg2-hover);box-shadow:inset 0 0 0 2px var(--ac)}
-  .t-mesa .fila{display:flex;justify-content:center;align-content:flex-start;flex-wrap:wrap;row-gap:8px;min-height:84px;flex:1 1 0;overflow-y:auto;overflow-x:hidden;align-self:stretch;padding:6px 0}
-  /* hint at the window bottom (31/10): the row takes all the room, only it scrolls; inner side clears the floating dock */
-  .t-mesa .nota{flex:none;margin:0;font-size:12px;line-height:16px;color:var(--fg3);text-align:center;padding:0 16px;transition:color .2s}.t-mesa .agora[data-g=som] .nota{padding-right:136px}.t-mesa .agora[data-g=mic] .nota{padding-left:136px}.t-mesa.arr .agora.alvo .nota{color:var(--ac)}
+  .t-mesa .fila{display:flex;justify-content:center;align-content:flex-start;flex-wrap:wrap;row-gap:8px;height:88px;box-sizing:border-box;flex:none;overflow-y:auto;overflow-x:hidden;align-self:stretch;padding:6px 0}
+  /* hint at the window bottom (31/10). 04/12: the row is one line of programs, more = only it scrolls. 15/11: each row keeps its inner side clear of the
+     floating dock (half its width, --dock-w from nucleo), so the rows run down to the window bottom beside it and nothing hides behind it */
+  .t-mesa .nota{flex:none;margin:0;font-size:12px;line-height:16px;color:var(--fg3);text-align:center;padding:0 16px;transition:color .2s}.t-mesa.arr .agora.alvo .nota{color:var(--ac)}
+  /* 04/12: the hint always keeps the room of its longest text (also when empty): the strips above take the height left over,
+     so a hint that came, went or wrapped with the program list resized them right after opening */
+  .t-mesa .nota{height:32px;overflow:hidden}@media (max-width:949px){.t-mesa .nota{height:48px}}@media (min-width:1720px){.t-mesa .nota{height:16px}}
   .t-mesa .chip{width:80px;margin:0 4px;display:flex;flex-direction:column;align-items:center;gap:8px;cursor:grab;touch-action:none;user-select:none;
     transition:width .4s var(--curva),margin .4s var(--curva),opacity .3s,transform .4s var(--curva);animation:chEntra .5s var(--curva) both}
   @keyframes chEntra{from{width:0;margin:0;opacity:0;transform:scale(.4)}}
@@ -135,7 +127,7 @@
   .t-mesa .chip span{font-size:12px;color:var(--fg2);max-width:80px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .t-mesa .chip.calado .rt{opacity:.45}.t-mesa .chip.calado .rt::after{content:"";position:absolute;inset:0;border-radius:16px;background:linear-gradient(to top right,transparent 47%,var(--perigo) 47% 53%,transparent 53%)}
   .t-mesa .chip.origem{opacity:.25}.t-mesa .chip span.rodavol{color:var(--fg);font-variant-numeric:tabular-nums}
-  .t-mesa .nada{font-size:13px;color:var(--fg3);height:84px;display:grid;place-items:center}
+  .t-mesa .nada{font-size:13px;color:var(--fg3);height:76px;display:grid;place-items:center}
   .ms-fant{position:fixed;z-index:90;pointer-events:none;width:52px;height:52px;border-radius:16px;background:var(--bg3);display:grid;place-items:center;font:700 20px var(--fonte);color:var(--fg);
     box-shadow:0 0 0 2px var(--ac),0 14px 34px rgba(0,0,0,.55);transform:translate(-50%,-50%) scale(1.1) rotate(-4deg);transition:transform .2s var(--curva)}
   .ms-fant.voa{transition:left .35s var(--curva),top .35s var(--curva),transform .35s var(--curva),opacity .35s}
@@ -149,7 +141,18 @@
   .ms-pop .lembra i{flex:none;width:18px;height:18px;box-sizing:border-box;border-radius:5px;box-shadow:inset 0 0 0 1.5px var(--fg3);display:grid;place-items:center;transition:background .15s,box-shadow .15s}
   .ms-pop .lembra i svg{width:12px;height:12px;opacity:0;transform:scale(.5);transition:opacity .15s,transform .2s var(--curva)}
   .ms-pop .lembra.on i{background:var(--ac);box-shadow:none;color:#fff}.ms-pop .lembra.on i svg{opacity:1;transform:none}.ms-pop .lembra:hover{color:var(--fg)}.ms-pop .lembra:focus-visible{outline:0}.ms-pop .lembra:focus-visible i{box-shadow:0 0 0 3px var(--ac)}
-  .ms-pop.mini{width:236px;padding:4px 6px 4px 4px}.ms-pop.mini .ap{grid-template-columns:1fr 34px 28px 28px;gap:4px;height:36px}
+  .ms-pop.mini{width:236px;padding:4px 6px 4px 4px}.ms-pop.mini .ap{grid-template-columns:1fr 34px 28px;gap:4px;height:36px}
+  .t-mesa .mx-av[data-arr]{position:relative}.t-mesa .mx-av[data-arr].calado{opacity:.45}.t-mesa .mx-av[data-arr].calado::before{content:"";position:absolute;inset:0;background:linear-gradient(to top right,transparent 45%,var(--perigo) 45% 55%,transparent 55%)}
+  .ms-pop .ap .fechado{grid-column:span 3;text-align:right;font-size:12px;color:var(--fg3)}.ms-pop.mini .ap .fechado{grid-column:1/-1;text-align:center}
+  /* device format (the Windows "Format" setting) */
+  .ms-pop.formato{width:268px;padding:6px 8px 8px}.ms-pop.formato h5{padding:0 6px}.ms-pop .fmts{max-height:264px;overflow-y:auto;display:flex;flex-direction:column;gap:2px;margin-top:4px}
+  .ms-pop .fmt{flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;height:32px;border:0;border-radius:8px;padding:0 8px;background:none;color:var(--fg);font:13px var(--fonte);cursor:pointer;font-variant-numeric:tabular-nums;transition:background .15s,color .15s}
+  .ms-pop .fmt small{color:var(--fg3);font-size:12px}.ms-pop .fmt:hover{background:var(--bg2-hover)}.ms-pop .fmt:focus-visible{outline:0;box-shadow:inset 0 0 0 2px var(--ac)}.ms-pop .fmt.on{background:var(--ac);color:#fff}.ms-pop .fmt.on small{color:#fff}
+  .ms-pop .fmt-av{font-size:12px;color:var(--fg3);padding:8px 6px}
+  /* 14/12 turn a device off in Windows: button at the end of the format popup; list of the turned-off ones from the side title */
+  .ms-pop .desat{width:100%;margin-top:6px;color:var(--perigo);box-shadow:inset 0 1px 0 var(--linha);border-radius:0 0 8px 8px}.ms-pop .des-av{margin-top:4px;border-top:1px solid var(--linha)}
+  .ms-pop .off-lin{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:36px;padding:0 6px;font-size:13px}.ms-pop .off-lin>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ms-pop .off-ativa{flex:none;height:28px;color:var(--ac)}
+  .t-mesa .offbt{margin-left:auto;flex:none;height:26px;padding:0 10px;border:0;border-radius:13px;background:var(--controle);color:var(--fg2);font:12px var(--fonte);letter-spacing:0;font-weight:500;cursor:pointer;transition:background .15s,color .15s}.t-mesa .offbt:hover{background:var(--bg2-hover);color:var(--fg)}.t-mesa .eng{cursor:pointer}
   .ms-pop.mini:has(.ap.cpv){width:268px}.ms-pop.mini .ap.cpv{grid-template-columns:1fr 34px 28px 28px 28px}
   .ms-pop .lembra.bt{height:28px;width:28px;margin:0;border:0;border-radius:8px;padding:0;background:none;color:var(--fg3);display:grid;place-items:center}
   .ms-pop .lembra.bt svg{width:16px;height:16px;opacity:1;transform:none}.ms-pop .lembra.bt:hover{background:var(--bg2-hover);color:var(--fg)}
@@ -171,10 +174,8 @@
   .t-mesa .byp svg{width:16px;height:16px;transition:transform .3s var(--curva)}.t-mesa .byp:hover,.t-mesa .byp:focus-visible{color:var(--fg);outline:0}.t-mesa .byp:focus-visible{box-shadow:0 0 0 2px var(--ac)}
   .t-mesa .byp.on{background:var(--ac);color:#fff}.t-mesa .byp.on svg{transform:translateY(-1px)}
   .t-mesa .byp.pausa{background:transparent;color:var(--ac);box-shadow:inset 0 0 0 1.5px var(--ac)}
-  .t-mesa .band .byp{background:rgba(0,0,0,.3);color:#f3dc9a;box-shadow:inset 0 0 0 1.2px rgba(233,207,130,.6)}.t-mesa .band .byp:hover{background:rgba(0,0,0,.48);color:#fff}
-  .t-mesa .band .byp.on{background:linear-gradient(#fbe7a6,#c9a24a);color:#1d3f2b;box-shadow:none}.t-mesa .band .byp.pausa{background:none;box-shadow:inset 0 0 0 1.5px #e9cf82}
   .t-mesa .tira .pd.by{animation:byEntra .3s var(--curva)}.t-mesa .tira .pd.by.pausa{color:var(--fg3)}@keyframes byEntra{from{opacity:0;transform:translateY(-3px)}}
-  .ms-pop .c-slider{margin:0 11px}.c-slider .sis{position:absolute;top:-5px;bottom:-5px;width:2px;margin-left:-1px;border-radius:1px;background:var(--fg3);pointer-events:none;transition:left .15s var(--curva)}.ms-pop .c-slider .vu{width:calc(var(--n,0)*100%)}.ms-pop .ap.calado>span,.ms-pop .ap.calado .c-slider{opacity:.4}
+  .ms-pop .c-slider{margin:0 11px}.ms-pop .c-slider .vu{width:calc(var(--n,0)*100%)}.ms-pop .ap.calado>span,.ms-pop .ap.calado .c-slider{opacity:.4}
 </style>`);
 
   const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -186,7 +187,11 @@
   const chave = () => { ['som', 'mic'].forEach((g) => S[g].forEach((d) => (d.k = g + ':' + d.id))); S.soltos.forEach((a) => (a.k = a.lado + ':' + a.x)); };
   // structure = what needs a rebuild (devices, default, pinned list); volumes/mute update in place
   // (the default changes in place too: the curtain must fall/rise, not reappear)
-  const estrutura = () => JSON.stringify(['som', 'mic'].map((g) => S[g].map((d) => [d.id, d.n, d.fixos.map((a) => a.x)])));
+  const estrutura = () => JSON.stringify([['som', 'mic'].map((g) => S[g].map((d) => [d.id, d.n, d.fixos.map((a) => a.x)])), (S.off || []).map((o) => o.id)]);
+  // 14/12 devices turned off in Windows (engine "mixer".off = [{id, n, lado}]): a small button by the side title lists them, each with "Ativar"
+  const desligados = (g) => (S.off || []).filter((o) => o.lado === g);
+  const offBt = (g) => (desligados(g).length ? `<button class="offbt" data-off="${g}" data-dica="Aparelhos desativados|Desativados no Windows: clique para ativar de volta">${desligados(g).length} desativado${desligados(g).length > 1 ? 's' : ''}</button>` : '');
+  const OFFLISTA = (g) => `<h5>Aparelhos desativados<small>Estão desligados no Windows e não aparecem no mixer</small></h5>${desligados(g).map((o) => `<div class="off-lin"><span title="${esc(o.n)}">${esc(o.n)}</span><button class="fmt off-ativa" data-ativa="${esc(o.id)}">Ativar</button></div>`).join('')}`;
   chave();
 
   // 30/10 copies (Alt+drag): a program that keeps playing where it is and ALSO plays on this device (engine clones) or, on the mic
@@ -196,7 +201,7 @@
     return xs.map((x) => ({ ...(progX(x) || { x, n: x, lado: 'som', v: 100, m: 0 }), c: 1, mi: mic ? 1 : 0 })); };
   const tudo = (d) => [...d.fixos, ...copias(d)], chaveDe = (d, a) => d.k + '|' + a.x + (a.c ? '|c' : '');
   const rostos = (d, L = tudo(d)) => `<span class="rostos">${L.slice(0, 3).map((a) => av(a, 24, chaveDe(d, a))).join('')}</span><b>${L.length > 3 ? '+' + (L.length - 3) : L.length}</b>`;
-  const cx = (d) => { const L = tudo(d); return `<button class="cx ${L.length ? '' : 'vazia'}" data-cx="${d.k}" ${L.length ? `title="${esc(L.map((a) => a.n + (a.c ? ' (também toca aqui)' : '')).join(', '))}. Arraste um para outro aparelho ou de volta para a fila; botão direito: volume"` : 'tabindex="-1"'}>${L.length ? rostos(d, L) : '<span>vazio</span>'}</button>`; };
+  const cx = (d) => { const L = tudo(d); return `<button class="cx ${L.length ? '' : 'vazia'}" data-cx="${d.k}" ${L.length ? `title="${esc(L.map((a) => a.n + (a.c ? ' (também toca aqui)' : '')).join(', '))}. Arraste um para outro aparelho ou de volta para a fila; botão direito: volume; rodinha: mudo"` : 'tabindex="-1"'}>${L.length ? rostos(d, L) : '<span>vazio</span>'}</button>`; };
   // banner cloth (drawn once): torn swallowtail outline (shallow notch: the controls need the height), folds, damask, dark medallions behind
   // the emblem and the fader, gold border clipped inside + dashed stitch line
   const BANDEIRA = (() => { const O = 'M3 0H109C111 80 107 160 110 222L111 248L106 254L109 270L103 274L104 284L93 274L87 280L80 264L56 244L33 264L27 278L21 271L8 284L9 268L3 262L6 248L2 238C5 160 1 80 3 0Z';
@@ -219,7 +224,10 @@
   const info = (d, g) => [d.n, (g === 'mic' ? 'Microfone' : 'Saída de som') + (d.p ? ' · padrão do Windows' : ''), d.f && 'Formato: ' + d.f, d.c && 'Canais: ' + d.c].filter(Boolean).join('|');
   const vf = (d) => `<div class="fd"><div class="vf" tabindex="0" data-vf="${d.k}" title="Volume do Windows (clique na rodinha: 50%)"><i class="nv" style="height:${d.vol}%"></i><i class="bt" style="bottom:${d.vol}%"></i></div>
       <div class="med"><i></i><i></i></div></div>`;
-  const infoBt = (d, g) => `<button class="eng" data-info="${d.k}" aria-label="Informações do aparelho" data-dica-ja data-dica="${esc(info(d, g))}">${UI.ico('info')}</button>`;
+  const dicaInfo = (d, g) => info(d, g) + '|Clique para mudar o formato';
+  const infoBt = (d, g) => `<button class="eng" data-info="${d.k}" aria-label="Formato do aparelho" data-dica="${esc(dicaInfo(d, g))}">${UI.ico('info')}</button>`;
+  const kHz = (t) => String(t / 1000).replace('.', ',') + ' kHz';
+  const qualidade = (b, t) => (b >= 24 ? 'estúdio' : t === 44100 ? 'CD' : t === 48000 ? 'DVD' : '');
   // bypass (30/10): engine "bypass" = { som: [id], mic: [id], ativos: ["lado|id"] }. On = everything this device plays (or this mic hears)
   // also comes out of the default sound, at this strip's volume/mute. The sound default has none (it already plays there)
   const BY = () => App.estado.bypass || { som: [], mic: [], ativos: [] };
@@ -236,7 +244,7 @@
     <button class="pdb" data-pad="${d.k}" aria-label="Tornar padrão" data-dica="${DICA_PAD(g)}">${UI.icone(d.ic, 32, `var(--${g}-ic)`)}</button><b title="${esc(d.n)}">${esc(d.n)}</b>${byPd(d)}
     ${vf(d)}<span class="vl tira-vl">${d.vol}%</span><div class="bts">${UI.mudo(d.m, { k: d.k })}${bypBt(d)}${infoBt(d, g)}</div>${cx(d)}</div>`;
   // the default drawn on the banner. Pinned programs only show here if Windows made a device with pins the default (FAH unpins them itself)
-  const corpo = (d, g, L = g === 'mic' ? d.fixos : tudo(d)) => `<span class="bd-emb">${UI.ico(d.ic)}</span><b title="${esc(d.n)}">${esc(d.n)}</b><span class="pd">PADRÃO</span>
+  const corpo = (d, g, L = g === 'mic' ? d.fixos : tudo(d)) => `<span class="bd-emb">${UI.icone(d.ic, 32, `var(--${g}-ic)`)}</span><b title="${esc(d.n)}">${esc(d.n)}</b><span class="pd">PADRÃO</span>
     ${L.length ? `<span class="bd-fixos" title="${d.fixos.length ? 'Fixados aqui: arraste para a fila (segue o padrão) ou para outro aparelho' : ''}${L.length > d.fixos.length ? (d.fixos.length ? '. ' : '') + 'Com «+»: também toca aqui; arraste para a fila para parar' : ''}">${L.slice(0, 4).map((a) => av(a, 20, chaveDe(d, a))).join('')}</span>` : ''}
     ${vf(d)}<span class="vl tira-vl">${d.vol}%</span><div class="bts">${UI.mudo(d.m, { k: d.k })}${g === 'mic' ? bypBt(d) : ''}${infoBt(d, g)}</div>`;
   const banda = (d, g, desce) => `<div class="tira band ${d.m ? 'calado' : ''} ${desce ? 'desce' : ''}" data-k="${d.k}" data-lado="${g}"><div class="estandarte"><i class="varao"></i><div class="pano"><div class="brisa">${BANDEIRA}<div class="bd-cont">${corpo(d, g)}</div></div></div></div></div>`;
@@ -281,7 +289,7 @@
       // quieto = rebuild while open (device list changed): no entrance animations, banner already down
       const monta = (quieto) => { const x = {}; el.querySelectorAll('.outros').forEach((o) => (x[o.dataset.g] = o.scrollLeft)); el.classList.toggle('quieto', !!quieto);
         el.innerHTML = `<div class="mesa">${App.lados().map((l) => { const L = S[l.id], pd = L.find((d) => d.p);
-          return `<div class="lado ${pd ? 'com-band' : ''}" data-g="${l.id}" style="--ac:var(--${l.id})"><h3>${UI.icone(l.icone, 30, `var(--${l.id}-ic)`)}${l.nome}</h3>${L.length
+          return `<div class="lado ${pd ? 'com-band' : ''}" data-g="${l.id}" style="--ac:var(--${l.id})"><h3>${UI.icone(l.icone, 30, `var(--${l.id}-ic)`)}${l.nome}${offBt(l.id)}</h3>${L.length
             ? `<div class="outros" data-g="${l.id}">${L.filter((d) => d !== pd).map((d, i) => tira(d, l.id, i)).join('')}</div>${pd ? banda(pd, l.id, quieto) : ''}`
             : `<div class="sem">${real && !E.mixer ? 'Lendo aparelhos…' : 'Nenhum aparelho ligado'}</div>`}</div>`; }).join('')}</div>
         <div class="agoras">${['som', 'mic'].map((g) => `<div class="agora" data-g="${g}"><h4></h4><div class="fila">${conteudo(g)}</div><p class="nota"></p></div>`).join('')}</div><div class="ms-pop"></div>`;
@@ -290,13 +298,13 @@
       const bordas = () => el.querySelectorAll('.outros').forEach((o) => { o.classList.toggle('mais-e', o.scrollLeft > 1); o.classList.toggle('mais-d', o.scrollLeft + o.clientWidth < o.scrollWidth - 1); });
       const titulo = () => el.querySelectorAll('.agora').forEach((ag) => { const mic = ag.dataset.g === 'mic';
         ag.querySelector('h4').textContent = mic ? 'Ouvindo o microfone' : 'Tocando agora';
-        ag.querySelector('.nota').textContent = [soltosDe(ag.dataset.g).length && (mic ? 'Arraste para um microfone e ele ouve só esse' : 'Arraste para um aparelho e ele toca só lá (com Alt: toca lá também) · na fila do microfone, vai para a chamada') + ' · botão direito: volume',
+        ag.querySelector('.nota').textContent = [soltosDe(ag.dataset.g).length && (mic ? 'Arraste para um microfone e ele ouve só esse' : 'Arraste para um aparelho e ele toca só lá (com Alt: toca lá também) · na fila do microfone, vai para a chamada') + ' · botão direito: volume · rodinha: mudo',
           mic && padrao('mic') && injetados().length && 'Com «+»: toca no microfone, arraste de volta para parar'].filter(Boolean).join(' · '); });
       if (el._ok) { el._sig = estrutura(); return monta(); }
       el._ok = 1; el._sig = estrutura(); monta();
       const pop = () => el.querySelector('.ms-pop'), fila = (g) => el.querySelector(`.agora[data-g="${g}"] .fila`);
       const fechaPop = () => { pop().classList.remove('ab'); pop()._k = null; };
-      const abrePop = (k, html, alvo, cima, mini) => { const p = pop(), r = alvo.getBoundingClientRect(); p.innerHTML = html; p._k = k; p.classList.toggle('mini', !!mini); p._alvo = alvo; p.style.setProperty('--ac', getComputedStyle(alvo).getPropertyValue('--ac'));
+      const abrePop = (k, html, alvo, cima, mini) => { const p = pop(), r = alvo.getBoundingClientRect(); p.innerHTML = html; p._k = k; p.classList.toggle('mini', !!mini); p.classList.remove('formato');p._alvo = alvo; p.style.setProperty('--ac', getComputedStyle(alvo).getPropertyValue('--ac'));
         p.classList.add('ab'); const ph = p.offsetHeight, pw = p.offsetWidth;
         p.style.left = Math.max(16, Math.min(cima ? r.left + r.width / 2 - pw / 2 : r.right + 8, innerWidth - pw - 16)) + 'px';
         p.style.top = (cima ? Math.max(48, r.top - ph - 8) : Math.min(r.top, innerHeight - ph - 16)) + 'px'; };
@@ -322,25 +330,45 @@
           band.offsetWidth; band.classList.add('desce'); }, 420);
         bordas(); };
       const caixa = (d) => `${d.fixos.length ? `<h5>Só em ${esc(d.n)}<small>${d.k.startsWith('mic') ? 'Estes programas ouvem só este microfone.' : 'Estes programas tocam só aqui, mesmo se o padrão mudar.'} Arraste um para outro aparelho, ou para a fila de baixo para voltar ao padrão.</small></h5>` : ''}
-        ${d.fixos.map((a) => `<div class="ap ${a.m ? 'calado' : ''}">${av(a, 24, d.k + '|' + a.x)}<span data-arr="${esc(d.k + '|' + a.x)}" title="${esc(a.n)} (arraste para mover)">${esc(a.n)}</span>${slProg(a, { fx: d.k + '|' + a.x })}<span class="vl">${a.v}%</span>${UI.mudo(a.m, { fx: d.k + '|' + a.x })}</div>`).join('')}
+        ${d.fixos.map((a) => `<div class="ap ${a.m ? 'calado' : ''}">${av(a, 24, d.k + '|' + a.x)}<span data-arr="${esc(d.k + '|' + a.x)}" title="${esc(a.n)} (arraste para mover)">${esc(a.n)}</span>${a.fechado ? FECHADO : `${slProg(a, { fx: d.k + '|' + a.x })}<span class="vl">${a.v}%</span>${UI.mudo(a.m, { fx: d.k + '|' + a.x })}`}</div>`).join('')}
         ${copias(d).length ? `<h5>Também em ${esc(d.n)}<small>Continuam onde estavam e tocam aqui também. Arraste para a fila de baixo ou clique no X para parar.</small></h5>` : ''}${copias(d).map((a) => `<div class="ap cp">${av(a, 24, chaveDe(d, a))}<span data-arr="${esc(chaveDe(d, a))}" title="${esc(a.n)} (arraste para outro aparelho ou para a fila)">${esc(a.n)}</span><small>${a.mi ? 'vai junto com a sua voz' : 'toca aqui também'}</small>${PARAR(d, a)}</div>`).join('')}`;
       const PARAR = (d, a) => `<button class="lembra bt" data-tira="${esc(d.k + '|' + a.x)}" aria-label="Parar" data-dica-ja data-dica="Parar|${esc(a.n)} ${a.mi ? 'para de ir para o microfone' : 'para de tocar em ' + esc(d.n)}"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>`;
-      // program volume (right click on a program; left click too on the row): same volume on any device, until the program closes unless saved
+      // program volume (right click on a program; left click too on the row) = the same number the Windows volume mixer shows
       // 30/10: the "Clonar" checklist is gone: Alt+drag makes a copy (see solta); a copy's face opens just "Parar"
       // copy volume/mute (02/11): follows the original (volume and mute) until moved or muted; the link button brings it back to following
       const dicaSegue = (proprio, n) => 'Seguir o original|' + (proprio ? 'Tem volume e mudo próprios. Clique para voltar a mudar junto com ' + n : 'Muda junto com o volume e o mudo de ' + n + '. Mexa no volume ou no mudo para esta cópia ter os seus');
       const SEGUE = (k, n, proprio) => `<button class="lembra bt ${proprio ? '' : 'on'}" role="checkbox" aria-checked="${!proprio}" aria-label="Seguir o original" data-segue="${esc(k)}" data-dica-ja data-dica="${esc(dicaSegue(proprio, n))}">${UI.ico('elo')}</button>`;
-      // 31/10 program bar = level heard. Untouched it sits on the mark (system volume) and follows it; moved below = own volume, kept when the
-      // system volume changes; brought back to the mark (snaps within 2) = follows again. Can't go above the system volume (Windows limit)
-      const IMA = 2, sisDica = (a) => a.pr ? `Volume próprio: não muda com o volume do sistema. Arraste até a marca (${a.pd}%) para voltar a acompanhar` : 'Acompanha o volume do sistema (a marca). Arraste para baixo para ter um volume só dele';
-      const slProg = (a, dd) => UI.slider(a.v, { vu: a.lado + ':' + a.x, padrao: a.pd ?? 100, ...dd }).replace('<div class="vu">', `<i class="sis" style="left:${a.pd ?? 100}%"></i><div class="vu">`);
-      const baseCp = (x, ap) => { const p = progX(x); return ap === 'mic' ? (p?.q ?? 100) : p ? (p.q ?? p.v) : 100; };   // copies ride on the session volume (system volume is not in them); mic copies are leveled to the voice: 100 = as loud as it
+      // program volume = the Windows session volume itself, 0..100, as in the Windows mixer. fechado = pinned program with no open session
+      const slProg = (a, dd) => UI.slider(a.v, { vu: a.lado + ':' + a.x, ...dd });
+      const FECHADO = '<span class="fechado">programa fechado</span>';
+      const baseCp = (x) => progX(x)?.v ?? 100;   // copies ride on the program's own volume; mic copies are leveled to the voice: 100 = as loud as it
       const volProg = (a, d) => { if (a.c) { const ap = a.mi ? 'mic' : d.n, k = ap + '|' + a.x, c = cpVer(k);
           return `<div class="cp-onde">${a.mi ? 'Vai no microfone, no volume da sua voz' : 'Também toca em ' + esc(d.n)}</div><div class="ap cpv ${c.m ? 'calado' : ''}" title="${esc(a.n)}: volume desta cópia${a.mi ? ' (100% = mesmo volume da sua voz)' : ''}">${UI.slider(c.vol, { vu: 'som:' + a.x, cv: k })}<span class="vl">${c.vol}%</span>${UI.mudo(c.m, { cv: k })}${SEGUE(k, a.n, !c.segue)}${PARAR(d, a)}</div>`; }
         const dd = d ? { fx: d.k + '|' + a.x } : { solto: a.k }, mic = a.lado === 'mic';
         const onde = d ? (mic ? 'Ouve só ' : 'Toca só em ') + d.n : (mic ? 'Usa o microfone padrão' : 'Toca no aparelho padrão') + ' (' + (padrao(a.lado)?.n || 'nenhum') + ')';
-        return `<div class="ap ${a.m ? 'calado' : ''}" title="${esc(a.n + ' · ' + onde + '. ' + sisDica(a))}">${slProg(a, dd)}<span class="vl">${a.v}%</span>${UI.mudo(a.m, dd)}
-          <button class="lembra bt ${a.s ? 'on' : ''}" role="checkbox" aria-checked="${!!a.s}" aria-label="Salvar para as próximas vezes" data-lembra="${esc(a.lado + ':' + a.x)}" data-dica-ja data-dica="Salvar para as próximas vezes|Sem marcar, o volume volta ao normal quando ${esc(a.n)} fechar">${UI.ico('salva')}</button></div>`; };
+        return `<div class="ap ${a.m ? 'calado' : ''}" title="${esc(a.n + ' · ' + onde + '. O mesmo volume do mixer do Windows')}">${a.fechado ? FECHADO : `${slProg(a, dd)}<span class="vl">${a.v}%</span>${UI.mudo(a.m, dd)}`}</div>`; };
+      // device format list (engine "mixfmt" = { id, bits, taxa, canais, lista: [[bits, taxa]], erro })
+      const FMT = (d) => `<h5>Formato de ${esc(d.n)}<small>O mesmo ajuste das configurações de som do Windows${d.c ? ' · ' + esc(d.c) : ''}</small></h5><div class="fmts" role="radiogroup" data-fmts="${esc(d.id)}"><p class="fmt-av">Lendo formatos…</p></div>
+        ${d.p ? '<p class="fmt-av des-av">Em uso agora: para desativar, torne outro aparelho o padrão.</p>' : `<button class="fmt desat" data-desat="${d.k}"><span>Desativar este aparelho</span></button>`}`;
+      const poeFmt = (N) => { const L = pop().querySelector(`.fmts[data-fmts="${CSS.escape(N.id)}"]`); if (!L) return;
+        L.innerHTML = N.lista.length ? N.lista.map(([b, t]) => { const on = b === N.bits && t === N.taxa; return `<button class="fmt ${on ? 'on' : ''}" role="radio" aria-checked="${on}" data-fmt="${b}|${t}"><span>${b} bits · ${kHz(t)}</span><small>${qualidade(b, t)}</small></button>`; }).join('')
+          : `<p class="fmt-av">${N.bits ? `Atual: ${N.bits} bits · ${kHz(N.taxa)}. ` : ''}O aparelho não informou outros formatos.</p>`;
+        const on = L.querySelector('.on'); if (on) L.scrollTop = on.offsetTop - L.offsetTop - L.clientHeight / 2 + 16;
+        pop().style.top = Math.max(48, Math.min(parseFloat(pop().style.top), innerHeight - pop().offsetHeight - 16)) + 'px'; };
+      addEventListener('fah:mixfmt', (e) => { if (E.tela !== 'mixer') return; poeFmt(e.detail); if (e.detail.erro) App.toast?.(e.detail.erro); });
+      const abreFmt = (b) => { const d = acha(b.dataset.info); if (!d) return; const k = 'f:' + d.k; if (pop()._k === k) return fechaPop();
+        const r = b.getBoundingClientRect(); abrePop(k, FMT(d), b, 0); pop().classList.add('formato'); pop().style.left = Math.max(16, Math.min(r.right + 8, innerWidth - 284)) + 'px'; pop().style.top = Math.max(48, Math.min(r.top - 120, innerHeight - 340)) + 'px';
+        if (real) manda({ tipo: 'mixfmt?', id: d.id }); else setTimeout(() => poeFmt({ id: d.id, bits: 24, taxa: 48000, lista: [[16, 44100], [24, 44100], [16, 48000], [24, 48000], [32, 48000], [24, 96000], [24, 192000]] }), 60); };
+      const escolheFmt = (b) => { const id = b.parentNode.dataset.fmts, [bits, taxa] = b.dataset.fmt.split('|').map(Number); if (b.classList.contains('on')) return;
+        b.parentNode.querySelectorAll('.fmt').forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-checked', x === b); }); manda({ tipo: 'mixfmt', id, bits, taxa }); };
+      // wheel click on a program = mute / unmute (same as its Windows mixer mute); on a copy = the copy's own mute
+      const ALVO_RODA = '.chip,[data-arr],.ms-pop .ap';
+      const alternaMudo = (alvo) => {
+        const ap = alvo.closest('.ms-pop .ap'); if (ap) { ap.querySelector('[data-c=mudo]')?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 })); return; }
+        const c = alvo.closest('.chip,[data-arr]'); if (!c) return;
+        let a, d; if (c.dataset.arr) [d, a] = fixoDe(c.dataset.arr); else a = progDe(c.dataset.chip); if (!a || a.fechado) return;
+        if (a.c) { const k = (a.mi ? 'mic' : d.n) + '|' + a.x, v = cpVer(k); volCopia(k, v.segue ? { m: !v.m, vol: cvDe(k)?.vol ?? v.vol, segue: 0 } : { m: !v.m }); c.classList.toggle('calado', !v.m); return mostraCopia(k); }
+        a.m = a.m ? 0 : 1; mexeu(a.lado + ':' + a.x); manda({ tipo: 'mixapp', lado: a.lado, x: a.x, m: !!a.m }); c.classList.toggle('calado', !!a.m); segueX(a); };
       const qualquer = (k) => progDe(k) || (() => { for (const g of ['som', 'mic']) for (const d of S[g]) { const a = d.fixos.find((p) => p.lado + ':' + p.x === k); if (a) return a; } })();
       const abreProg = (alvo) => { let a, d = null; if (alvo.dataset.arr) [d, a] = fixoDe(alvo.dataset.arr); else a = progDe(alvo.dataset.chip); if (!a) return;
         const k = 'p:' + a.lado + ':' + a.x; if (pop()._k === k) return fechaPop();
@@ -350,8 +378,8 @@
       // copy state: engine "copiavol" = { "ap|x": {vol, m, segue} }; absent = follows the original. Own vol/m stay stored while following
       const cvDe = (k) => (App.estado.copiavol || {})[k], parte = (k) => { const i = k.lastIndexOf('|'); return [k.slice(0, i), k.slice(i + 1)]; };
       const cpVer = (k) => { const p = cvDe(k), [ap, x] = parte(k);   // what the copy plays now
-        return !p || p.segue ? { segue: 1, vol: baseCp(x, ap), m: !!progX(x)?.m } : { segue: 0, vol: p.vol ?? baseCp(x, ap), m: !!p.m }; };
-      const volCopia = (k, mud) => { const cv = (App.estado.copiavol = { ...(App.estado.copiavol || {}) }), [ap, x] = parte(k), o = cv[k] || { vol: baseCp(x, ap), m: 0, segue: 1 };
+        return !p || p.segue ? { segue: 1, vol: baseCp(x), m: !!progX(x)?.m } : { segue: 0, vol: p.vol ?? baseCp(x), m: !!p.m }; };
+      const volCopia = (k, mud) => { const cv = (App.estado.copiavol = { ...(App.estado.copiavol || {}) }), [ap, x] = parte(k), o = cv[k] || { vol: baseCp(x), m: 0, segue: 1 };
         const n = (cv[k] = { vol: mud.vol ?? o.vol, m: (mud.m ?? o.m) ? 1 : 0, segue: (mud.segue ?? o.segue) ? 1 : 0 }); mexeu('cv:' + k);
         manda({ tipo: 'copiavol', ap, x, vol: n.vol, m: !!n.m, segue: !!n.segue }); };
       const poeSegue = (b, proprio, n) => { b.classList.toggle('on', !proprio); b.setAttribute('aria-checked', !proprio); b.dataset.dica = dicaSegue(proprio, n); };
@@ -382,30 +410,36 @@
       const entra = (a) => { a.k = a.lado + ':' + a.x; S.soltos.push(a); const f = fila(a.lado); f.querySelector('.nada')?.remove(); f.insertAdjacentHTML('beforeend', chip(a)); titulo(); };
 
       // engine snapshot: rebuild only if the structure changed; volumes/mute in place; row diffed
-      const recente = {}; const mexeu = (k) => (recente[k] = Date.now()), fresco = (k) => Date.now() - (recente[k] || 0) < 1200;
-      el._novo = (N) => { if (arr || fad) return (el._pend = N);
-        const velhos = S.soltos; S = { som: N.som, mic: N.mic, soltos: velhos }; chave();
+      // 08/11: right after the user stops, the last engine snapshot is applied again (the real volume: mic dB steps, a call app's auto gain),
+      // else the knob only corrected itself on the next snapshot (speaking = a program enters the mic row) and looked like it jumped
+      const recente = {}, fresco = (k) => Date.now() - (recente[k] || 0) < 1200;
+      const mexeu = (k) => { recente[k] = Date.now(); clearTimeout(el._rs); el._rs = setTimeout(() => el._ult && E.tela === 'mixer' && el._novo(el._ult), 1300); };
+      el._novo = (N) => { el._ult = structuredClone(N); if (arr || fad) return (el._pend = N);
+        const ant = S, velhos = S.soltos; S = { som: N.som, mic: N.mic, soltos: velhos, off: N.off || [] }; chave();
+        // a fader the user just moved keeps the user's value (wheel/arrows step from it, not from an older engine value)
+        ['som', 'mic'].forEach((g) => S[g].forEach((d) => { const o = fresco(d.k) && ant[g]?.find((x) => x.k === d.k); if (o) { d.vol = o.vol; d.m = o.m; } }));
         const sig = estrutura();
         if (sig !== el._sig) { el._sig = sig; fechaPop(); S.soltos = []; N.soltos.forEach((a) => S.soltos.push({ ...a, k: a.lado + ':' + a.x })); monta(1); return; }
         ['som', 'mic'].forEach((g) => S[g].forEach((d) => { const t = el.querySelector(`.tira[data-k="${d.k}"]`); if (!t) return;
+          const ib = t.querySelector('.eng'); if (ib && ib.dataset.dica !== dicaInfo(d, g)) ib.dataset.dica = dicaInfo(d, g);
           if (!fresco(d.k)) { poeVf(t.querySelector('.vf'), d.vol); t.classList.toggle('calado', !!d.m); const mb = t.querySelector('.c-mudo'); if (mb.classList.contains('on') !== !!d.m) { mb.classList.toggle('on', !!d.m); mb.innerHTML = UI.ico(d.m ? 'mudo' : 'alto'); } } }));
         ['som', 'mic'].forEach((g) => fresco('pad:' + g) || marcaPadrao(g));
         const novos = N.soltos.map((a) => ({ ...a, k: a.lado + ':' + a.x }));
         velhos.filter((a) => !novos.some((b) => b.k === a.k)).forEach(sai);
         novos.forEach((b) => { const a = velhos.find((x) => x.k === b.k); if (!a) return entra(b); if (fresco(b.k)) return;
-          a.v = b.v; a.q = b.q; a.pd = b.pd; a.pr = b.pr; a.m = b.m; a.n = b.n; a.s = b.s; const c = el.querySelector(`[data-chip="${a.k}"]`); c?.classList.toggle('calado', !!a.m);
+          a.v = b.v; a.m = b.m; a.n = b.n; const c = el.querySelector(`[data-chip="${a.k}"]`); c?.classList.toggle('calado', !!a.m);
           if ((a.ic || '') !== (b.ic || '')) { a.ic = b.ic; const rt = c?.querySelector('.rt'); if (rt) rt.innerHTML = cara(a) + selo(a); } });
         vivos(); };
       // 31/10: program volume/mute changed outside (Windows mixer, Windhawk, taskbar wheel): every open program control follows in place
       // (popup, device box). A copy that follows the main volume shows it too. Untouched while the user is moving it (fresco)
-      const vivos = () => el.querySelectorAll('[data-c=slider][data-vu]').forEach((sl) => { const k = sl.dataset.vu, ap = sl.closest('.ap'); if (fresco(k) || !ap) return;
+      const vivos = () => { marcaCalados(); el.querySelectorAll('[data-c=slider][data-vu]').forEach((sl) => { const k = sl.dataset.vu, ap = sl.closest('.ap'); if (fresco(k) || !ap) return;
         if (sl.dataset.cv) { if (cpVer(sl.dataset.cv).segue && progX(parte(sl.dataset.cv)[1])) mostraCopia(sl.dataset.cv); return; }
         const a = qualquer(k); if (!a) return;
         if (+sl.dataset.v !== a.v) { UI.poe(sl, a.v); ap.querySelector('.vl').textContent = a.v + '%'; }
-        const pd = a.pd ?? 100, mk = sl.querySelector('.sis'); sl.dataset.padrao = pd; if (mk && mk.style.left !== pd + '%') mk.style.left = pd + '%';
-        if (ap.title) { const t = ap.title.replace(/(Volume próprio|Acompanha o volume)[^]*$/, sisDica(a)); if (t !== ap.title) ap.title = t; }
         ap.classList.toggle('calado', !!a.m); const mb = ap.querySelector('.c-mudo');
-        if (mb && mb.classList.contains('on') !== !!a.m) { mb.classList.toggle('on', !!a.m); mb.innerHTML = UI.ico(a.m ? 'mudo' : 'alto'); } });
+        if (mb && mb.classList.contains('on') !== !!a.m) { mb.classList.toggle('on', !!a.m); mb.innerHTML = UI.ico(a.m ? 'mudo' : 'alto'); } }); };
+      // faces of pinned programs (box, banner, box popup) show their mute
+      const marcaCalados = () => el.querySelectorAll('.mx-av[data-arr]').forEach((f) => { const [, a] = fixoDe(f.dataset.arr); if (a && !a.c) f.classList.toggle('calado', !!a.m); });
       addEventListener('fah:mixer', (e) => { E.mixer = 1; if (E.tela === 'mixer') el._novo(e.detail); else { S = e.detail; S.soltos = S.soltos || []; chave(); } });
 
       // browser: a program comes and goes now and then (engine does this for real)
@@ -500,7 +534,7 @@
           voa(fila(a.lado).lastElementChild.getBoundingClientRect(), 1); return setTimeout(() => { f.remove(); solto(); }, 330); }
         const d = acha(t.dataset.k); voa(t.querySelector('.cx').getBoundingClientRect(), 1);
         manda({ tipo: 'mixfixar', lado: a.lado, x: a.x, n: a.n, id: d.id }); if (de) tirar(de);
-        setTimeout(() => { f.remove(); d.fixos.push({ x: a.x, n: a.n, lado: a.lado, v: a.v, m: a.m, s: a.s, ic: a.ic }); el._sig = estrutura(); refazCx(d); if (!de) sai(a); solto(); }, 330); };
+        setTimeout(() => { f.remove(); d.fixos.push({ x: a.x, n: a.n, lado: a.lado, v: a.v, m: a.m, ic: a.ic }); el._sig = estrutura(); refazCx(d); if (!de) sai(a); solto(); }, 330); };
       addEventListener('pointermove', (e) => { if (fad) { const r = fad.getBoundingClientRect(); return poe(fad, (r.bottom - e.clientY) / r.height * 100); }
         if (!arr) return; if (!arr.ok && Math.hypot(e.clientX - arr.x, e.clientY - arr.y) > 5) comeca(e.clientX, e.clientY, e.altKey); if (arr?.ok) move(e.clientX, e.clientY, e.altKey); });
       addEventListener('pointerup', (e) => { if (fad) return solto(); if (!arr) return; if (arr.ok) return solta(e.clientX, e.clientY);
@@ -509,10 +543,9 @@
       el.addEventListener('contextmenu', (e) => { const c = e.target.closest('.chip,[data-arr]'); if (!c) return; e.preventDefault(); if (arr?.ok) return; arr = null; abreProg(c); });
       el.addEventListener('scroll', (e) => e.target.classList?.contains('outros') && bordas(), true); addEventListener('resize', () => E.tela === 'mixer' && bordas());
       // wheel on a program chip (user 31/10) = its volume, 2 per notch, same as its popup slider (which follows if open); no magnet
-      const rodaProg = (ch, e) => { const a = progDe(ch.dataset.chip); if (!a) return; const pd = a.pd ?? 100;
-        const v = Math.max(0, Math.min(pd, (a.v ?? pd) + (e.deltaY < 0 ? 2 : -2))); if (v === a.v) return; mexeu(a.k);
-        a.v = v; a.pr = v < pd ? 1 : 0; a.q = a.pr ? Math.round(v / Math.max(pd, 1) * 100) : 100;
-        const sl = document.querySelector(`.ms-pop [data-c=slider][data-solto="${CSS.escape(a.k)}"]`); if (sl) { UI.poe(sl, v); const ap = sl.closest('.ap'); ap.querySelector('.vl').textContent = v + '%'; if (ap.title) ap.title = ap.title.replace(/(Volume próprio|Acompanha o volume)[^]*$/, sisDica(a)); }
+      const rodaProg = (ch, e) => { const a = progDe(ch.dataset.chip); if (!a) return;
+        const v = Math.max(0, Math.min(100, (a.v ?? 100) + (e.deltaY < 0 ? 2 : -2))); if (v === a.v) return; mexeu(a.k); a.v = v;
+        const sl = document.querySelector(`.ms-pop [data-c=slider][data-solto="${CSS.escape(a.k)}"]`); if (sl) { UI.poe(sl, v); sl.closest('.ap').querySelector('.vl').textContent = v + '%'; }
         const sp = ch.querySelector(':scope>span'); if (sp) { sp.textContent = v + '%'; sp.classList.add('rodavol'); clearTimeout(sp._t); sp._t = setTimeout(() => { sp.textContent = a.n; sp.classList.remove('rodavol'); }, 1000); }
         manda({ tipo: 'mixapp', lado: a.lado, x: a.x, vol: v }); segueX(a); };
       // wheel on a copy (user 31/10: mic row chip, banner face) = the copy's own volume, like its popup slider
@@ -526,7 +559,10 @@
       el.addEventListener('keydown', (e) => { const vf = e.target.closest('.vf'); if (vf) { const s = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1, PageUp: 10, PageDown: -10 }[e.key];
           if (s) { e.preventDefault(); poe(vf, acha(vf.dataset.vf).vol + s); } }
         const c = e.target.closest('.chip'); if (c && (e.key === 'Enter' || e.key === ' ' || e.key === 'ContextMenu')) { e.preventDefault(); abreProg(c); }
-        const l = e.target.closest('[data-lembra]'); if (l && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); l.click(); } });
+        if (c && (e.key === 'm' || e.key === 'M')) { e.preventDefault(); alternaMudo(c); } });
+      // wheel click: no auto-scroll on programs; releasing it mutes / unmutes
+      el.addEventListener('mousedown', (e) => { if (e.button === 1 && e.target.closest(ALVO_RODA)) e.preventDefault(); });
+      el.addEventListener('auxclick', (e) => { if (e.button !== 1 || arr?.ok || !e.target.closest(ALVO_RODA)) return; e.preventDefault(); alternaMudo(e.target); });
       el.addEventListener('click', (e) => { if (arrastou) return;
         // icon = make this the Windows default (the default's own icon does nothing)
         const pb = e.target.closest('[data-pad]'); if (pb) { const d = acha(pb.dataset.pad), g = pb.dataset.pad.split(':')[0]; if (!d || d.p) return;
@@ -538,14 +574,17 @@
           App.estado.bypass = { ...B, [g]: on ? [...(B[g] || []), d.id] : (B[g] || []).filter((x) => x !== d.id), ativos: on ? [...(B.ativos || []), ...(g === 'som' && d.p ? [] : [cv])] : (B.ativos || []).filter((x) => x !== cv) };
           manda({ tipo: 'bypass', lado: g, id: d.id, on }); marcaByp();
           if (on && g === 'mic') App.toast?.('Bypass do microfone ligado: use fone, na caixa de som ele microfona'); return; }
+        const ib = e.target.closest('[data-info]'); if (ib) return abreFmt(ib);
+        const fm = e.target.closest('[data-fmt]'); if (fm) return escolheFmt(fm);
+        const ds = e.target.closest('[data-desat]'); if (ds) { const d = acha(ds.dataset.desat); if (!d || d.p) return; fechaPop(); manda({ tipo: 'mixativar', id: d.id, desativar: true }); App.toast?.(d.n + ' desativado. Para ativar de volta, use o botão ao lado do título.'); return; }
+        const ob = e.target.closest('[data-off]'); if (ob) { const k = 'o:' + ob.dataset.off; if (pop()._k === k) return fechaPop(); abrePop(k, OFFLISTA(ob.dataset.off), ob, 0); pop().classList.add('formato'); return; }
+        const at = e.target.closest('[data-ativa]'); if (at) { fechaPop(); manda({ tipo: 'mixativar', id: at.dataset.ativa, desativar: false }); return; }
         const b = e.target.closest('[data-cx]'); if (b) { const d = acha(b.dataset.cx); if (!tudo(d).length) return; const k = 'c:' + d.k; if (pop()._k === k) return fechaPop(); return abrePop(k, caixa(d), b, 1); }
         const tr = e.target.closest('[data-tira]'); if (tr) { const [dk, x] = tr.dataset.tira.split('|'), d = acha(dk); if (!d) return;
           if (dk.startsWith('mic:')) injetar(x, false); else clonar(x, d.n, false);
           const ab = pop()._k; fechaPop(); refazCopias(); if (ab === 'c:' + d.k && tudo(d).length) { const b = el.querySelector(`[data-cx="${d.k}"]`); if (b) abrePop(ab, caixa(d), b, 1); } return; }
         // link: following -> own (the stored own vol/mute come back); own -> following (own vol/mute kept for next time)
         const sg = e.target.closest('[data-segue]'); if (sg) { const k = sg.dataset.segue; volCopia(k, { segue: cpVer(k).segue ? 0 : 1 }); mostraCopia(k); return; }
-        const l = e.target.closest('[data-lembra]'); if (l) { const a = qualquer(l.dataset.lembra); if (!a) return; a.s = a.s ? 0 : 1; mexeu(l.dataset.lembra);
-          l.classList.toggle('on', !!a.s); l.setAttribute('aria-checked', !!a.s); manda({ tipo: 'mixapp', lado: a.lado, x: a.x, s: !!a.s }); return; }
         if (!e.target.closest('.ms-pop,.chip')) fechaPop(); });
       // badges follow the engine (mic list changes, program turned off elsewhere)
       const marcaInj = () => el.querySelectorAll('.agora[data-g=som] .chip').forEach((c) => { const a = S.soltos.find((x) => x.k === c.dataset.chip); if (!a) return;
@@ -571,8 +610,7 @@
         // program: loose (solto = "lado:exe") or pinned (fx = "deviceKey|exe")
         const a = dados.solto ? progDe(dados.solto) : dados.fx ? (() => { const [dk, x] = dados.fx.split('|'); return acha(dk)?.fixos.find((p) => p.x === x); })() : null;
         if (a) { mexeu(a.lado + ':' + a.x);
-          if (tipo === 'slider') { const pd = a.pd ?? 100, ap = e.target.closest('.ap'); let v = Math.round(valor); if (e.target._roda ? v >= pd : v >= pd - IMA) { v = pd; if (+e.target.dataset.v !== v) UI.poe(e.target, v); }
-            a.v = v; a.pr = v < pd ? 1 : 0; a.q = a.pr ? Math.round(v / Math.max(pd, 1) * 100) : 100; ap.querySelector('.vl').textContent = v + '%'; if (ap.title) ap.title = ap.title.replace(/(Volume próprio|Acompanha o volume)[^]*$/, sisDica(a));
+          if (tipo === 'slider') { const v = Math.round(valor); a.v = v; e.target.closest('.ap').querySelector('.vl').textContent = v + '%';
             manda({ tipo: 'mixapp', lado: a.lado, x: a.x, vol: v }); segueX(a); }
           if (tipo === 'mudo') { a.m = valor ? 1 : 0; e.target.closest('.ap').classList.toggle('calado', !!valor); el.querySelector(`[data-chip="${a.lado}:${a.x}"]`)?.classList.toggle('calado', !!valor); manda({ tipo: 'mixapp', lado: a.lado, x: a.x, m: !!valor }); segueX(a); }
           return; }
@@ -582,5 +620,5 @@
       if (tem('caixa')) setTimeout(() => el.querySelector('[data-cx="som:tv"]')?.click(), 60);
     },
     aoSair() { if (real) manda({ tipo: 'mixer', on: false }); document.querySelector('.t-mesa .ms-pop')?.classList.remove('ab'); } });
-  App.dock({ id: 'mixer', icone: 'mix', dica: 'Mixer e dispositivos', tela: 'mixer', ordem: 3 });
+  App.dock({ id: 'mixer', icone: 'mix', dica: 'Mixer e dispositivos', curto: 'Mixer', tela: 'mixer', ordem: 3 });
 })();

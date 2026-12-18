@@ -7,7 +7,7 @@ App.estado.dispositivos = {
   som: [
     { id: 'fone', n: 'Fone de ouvido', t: 'Fone', f: 1, p: 1, ic: 'fone', vol: 72 },
     { id: 'caixa', n: 'Caixas de som', t: 'Saída', f: 1, ic: 'fone', vol: 60 },
-    { id: 'jogo', n: 'Jogo', t: 'Canal virtual', ic: 'mix', vol: 85, apps: ['Valorant', 'Steam'] },
+    { id: 'jogo', n: 'Jogo', t: 'Canal virtual', ic: 'mix', vol: 85, apps: ['Jogo'] },
     { id: 'chat', n: 'Chat', t: 'Canal virtual', ic: 'mix', vol: 70, apps: ['Discord'] },
     { id: 'musica', n: 'Música', t: 'Canal virtual', ic: 'mix', vol: 55, apps: ['Spotify', 'Chrome'] },
   ],
@@ -20,5 +20,5 @@ App.estado.dispositivos = {
 };
 App.estado.destinos = { som: ['Fone de ouvido', 'Caixas de som'], mic: ['Discord', 'OBS', 'Gravação'] };
 // inside FAH.exe: this PC's real devices replace the samples (virtual channels/programs come with the Router)
-if (window.FAH_DISP) { App.estado.dispositivos = window.FAH_DISP;
-  App.estado.destinos = { som: FAH_DISP.som.map((d) => d.n), mic: [] }; }
+if (window.FAH_DISP) { App.estado.dispositivos = Object.assign({ som: [], mic: [] }, window.FAH_DISP);
+  App.estado.destinos = { som: App.estado.dispositivos.som.map((d) => d.n), mic: [] }; }

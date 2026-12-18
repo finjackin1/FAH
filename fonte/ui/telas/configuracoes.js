@@ -4,18 +4,19 @@
 // App.estado.attUlt = time of the last finished update check (saved by the host like any state key).
 (() => {
   const css = `
-  .t-cfg .pag{display:flex;flex-direction:column;gap:24px;padding-bottom:64px}   /* last line clears the dock */
-  .t-cfg h1{margin:0;font-size:26px;font-weight:700;letter-spacing:-.5px}
-  .t-cfg .cols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;align-items:start}
-  .t-cfg .col{display:flex;flex-direction:column;gap:16px;min-width:0}
-  .t-cfg .grupo{background:var(--bg2);border-radius:12px;overflow:hidden}
-  .t-cfg .grupo>h4{display:flex;align-items:center;gap:8px;margin:0;padding:12px 16px 4px;font-size:12px;font-weight:600;letter-spacing:.4px;text-transform:uppercase;color:var(--fg2)}
-  .t-cfg .grupo>h4 .ico{width:14px;height:14px}
-  .t-cfg .linha{min-height:48px;display:flex;align-items:center;gap:12px;padding:8px 16px;position:relative}
-  .t-cfg .linha+.linha::before{content:"";position:absolute;left:16px;right:0;top:0;height:.5px;background:var(--linha)}
+  /* remake 02/12: one centered column (Windows 11 Settings pattern): title, update card, then groups with the heading ABOVE its card */
+  .t-cfg .pag{display:flex;flex-direction:column;gap:24px;max-width:720px;margin:0 auto;padding-bottom:32px}
+  .t-cfg h1{margin:0;font-size:var(--t-tela);font-weight:600;letter-spacing:-.3px;font-family:var(--fonte-d)}
+  .t-cfg .cols,.t-cfg .col{display:contents}
+  .t-cfg .grupo{display:flex;flex-direction:column;gap:8px}
+  .t-cfg .grupo>h4{display:flex;align-items:center;gap:8px;margin:0;padding:0 4px;font-size:14px;font-weight:600;color:var(--fg2)}
+  .t-cfg .grupo>h4 .ico{width:16px;height:16px}
+  .t-cfg .caixa{background:var(--bg2);border-radius:var(--r-card);overflow:hidden}
+  .t-cfg .linha{min-height:56px;display:flex;align-items:center;gap:16px;padding:8px 20px;position:relative}
+  .t-cfg .linha+.linha::before{content:"";position:absolute;left:20px;right:20px;top:0;height:1px;background:var(--linha)}
   .t-cfg .linha .nome{flex:1;min-width:0;font-size:14px;color:var(--fg)}
   .t-cfg .linha .nome small{display:block;font-size:12px;color:var(--fg2);margin-top:2px;line-height:16px}
-  .t-cfg .dica{margin:0;padding:4px 16px 12px;font-size:12px;line-height:16px;color:var(--fg2)}
+  .t-cfg .dica{margin:0;padding:8px 20px 14px;border-top:1px solid var(--linha);font-size:12px;line-height:16px;color:var(--fg2)}
   .t-cfg .c-segmento{flex:none}.t-cfg .c-segmento button{padding:0 12px;height:28px}
   .t-cfg .bt{border:0;height:32px;padding:0 14px;border-radius:8px;background:var(--controle);color:var(--fg);font:500 13px var(--fonte);cursor:pointer;white-space:nowrap;flex:none;transition:background .2s,color .2s,transform .1s}
   .t-cfg .bt:hover{background:var(--controle-forte)}.t-cfg .bt:active{transform:scale(.97)}
@@ -50,11 +51,16 @@
   document.head.insertAdjacentHTML('beforeend', `<style>${css}</style>`);
   const E = App.estado;
   const PADRAO = { minimizado: true, xBandeja: true, iconeEstado: true, anim: true, backupDiario: true, backupQtd: 7, autoAtualizar: true,
-    atalhos: { ligar: 'Ctrl + Alt + F', mic: 'Ctrl + Alt + M', preset: 'Ctrl + Alt + →', abrir: 'Ctrl + Alt + A' } };
+    atalhos: { ligar: '', mic: '', preset: '', abrir: '', segurar: '' } };   // 04/12: no preset keys, the user picks them
   E.cfg = { ...PADRAO, ...(E.cfg || {}), atalhos: { ...PADRAO.atalhos, ...(E.cfg?.atalhos || {}) } };
+  if (!E.cfg.atalhosV2) {                            // once: old defaults saved before 04/12 are cleared (same rule in Configuracoes.cs)
+    const ANTIGOS = { ligar: 'Ctrl + Alt + F', mic: 'Ctrl + Alt + M', preset: 'Ctrl + Alt + →', abrir: 'Ctrl + Alt + A' };
+    for (const id in ANTIGOS) if (E.cfg.atalhos[id] === ANTIGOS[id]) E.cfg.atalhos[id] = '';
+    E.cfg.atalhosV2 = true; }
   delete E.atalhos; delete E.cfgSec;                 // old keys (prototype / side-menu version)
   const C = E.cfg, info = () => E.cfginfo || {};
-  const NOMES = { ligar: 'Ligar/desligar o som e o microfone', mic: 'Microfone no mudo', preset: 'Próximo preset do EQ', abrir: 'Abrir o FAH' };
+  const NOMES = { ligar: 'Ligar/desligar o som e o microfone', mic: 'Microfone no mudo', segurar: 'Segurar para deixar o mic mudo', preset: 'Próximo preset do EQ', abrir: 'Abrir o FAH' };
+  const SEM_MOD = ['segurar'];                       // the held key may be a lone key (it still reaches the focused program)
   const NOTAS = 'https://github.com/finjackin1/FAH/releases/latest';   // allowed in Janela.Sites
 
   // animations off: CSS ones via body class, script ones (Element.animate) run instantly
@@ -82,9 +88,9 @@
   const dicaAtalhos = () => 'Clique e aperte as teclas, com Ctrl, Alt, Shift ou Win junto. Esc cancela, Delete tira. Funcionam com o FAH escondido.'
     + ((info().atalhosFalha || []).length ? ' "Em uso" quer dizer que outro programa já tem essas teclas: escolha outras.' : '');
   const botaoAtalho = (id) => { const k = C.atalhos[id], f = (info().atalhosFalha || []).includes(id);
-    return `<button class="atalho ${k ? '' : 'vazio'} ${f ? 'falhou' : ''}" data-atalho="${id}">${k ? k.split(' + ').map((x) => `<kbd>${x}</kbd>`).join('') : 'Nenhum'}${f ? '<em>em uso</em>' : ''}</button>`; };
+    return `<button class="atalho ${k ? '' : 'vazio'} ${f ? 'falhou' : ''}" data-atalho="${id}">${k ? k.split(' + ').map((x) => `<kbd>${x}</kbd>`).join('') : 'Nenhum — clique para definir'}${f ? '<em>em uso</em>' : ''}</button>`; };
   const G = (g, linhas, dica = '', d = '') => { const [n, ic, cor] = GRUPOS[g];
-    return `<section class="grupo sobe"><h4><span style="color:${cor};display:flex">${ico(ic)}</span>${n}</h4>${linhas}${dica ? `<p class="dica" ${d}>${dica}</p>` : ''}</section>`; };
+    return `<section class="grupo sobe"><h4><span style="color:${cor};display:flex">${ico(ic)}</span>${n}</h4><div class="caixa">${linhas}${dica ? `<p class="dica" ${d}>${dica}</p>` : ''}</div></section>`; };
   const pagina = () => `<div class="pag">
     <h1 class="sobe">Configurações</h1>
     <section class="att sobe" data-att></section>
@@ -124,6 +130,7 @@
   const tecla = (c) => /^Key[A-Z]$/.test(c) ? c[3] : /^Digit\d$/.test(c) ? c[5] : /^F\d{1,2}$/.test(c) ? c : /^Numpad\d$/.test(c) ? 'Num ' + c[6]
     : { ArrowRight: '→', ArrowLeft: '←', ArrowUp: '↑', ArrowDown: '↓', Space: 'Espaço', Enter: 'Enter', Tab: 'Tab', Insert: 'Insert', Home: 'Home', End: 'End', PageUp: 'PageUp', PageDown: 'PageDown' }[c] || null;
   const mods = (e) => [e.ctrlKey && 'Ctrl', e.altKey && 'Alt', e.shiftKey && 'Shift', e.metaKey && 'Win'].filter(Boolean);
+  App.teclas = { tecla, mods, NOMES };               // the preset manager's own hotkeys (eq-presets.js) use the same names
 
   App.tela({ id: 'config', classe: 't-cfg rolagem',
     montar(el) {
@@ -170,11 +177,12 @@
         if ((e.key === 'Delete' || e.key === 'Backspace') && !mods(e).length) { C.atalhos[ouvindo.dataset.atalho] = ''; mudou(); return parar(); }
         const m = mods(e), k = tecla(e.code);
         if (!k) { ouvindo.textContent = (m.length ? m.join(' + ') + ' + ' : '') + '…'; return; }
-        if (!m.length) { ouvindo.textContent = 'Use Ctrl, Alt, Shift ou Win junto'; return; }
+        if (!m.length && !SEM_MOD.includes(ouvindo.dataset.atalho)) { ouvindo.textContent = 'Use Ctrl, Alt, Shift ou Win junto'; return; }
         const t = [...m, k].join(' + '), id = ouvindo.dataset.atalho;
         Object.keys(C.atalhos).forEach((o) => { if (o !== id && C.atalhos[o] === t) C.atalhos[o] = ''; });   // one combo, one action
+        const tp = App.estado.eq2?.teclas; if (tp) for (const p in tp) if (tp[p] === t) delete tp[p];        // also a preset's own hotkey
         C.atalhos[id] = t; mudou(); parar(); el.querySelectorAll('[data-atalho]').forEach(trocaBt); }, true);
       addEventListener('pointerdown', (e) => { if (ouvindo && !e.target.closest('[data-atalho]')) parar(); }, true);
     } });
-  App.dock({ id: 'config', icone: 'engr', dica: 'Configurações', tela: 'config', ordem: 9 });
+  App.dock({ id: 'config', icone: 'engr', dica: 'Configurações', curto: 'Ajustes', tela: 'config', ordem: 9 });
 })();

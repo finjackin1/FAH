@@ -126,15 +126,24 @@ public sealed class PadraoWindows(string arquivoGuarda, bool saida = true)
 
     readonly object trava = new();
 
+    /// <summary>Endpoint is the Windows default of any role (sound or mic side). Simulation/failure = false.</summary>
+    public static bool EPadrao(string id)
+    {
+        for (int p = 0; p < 3; p++) if (AtualPapel(true, p) == id || AtualPapel(false, p) == id) return true;
+        return false;
+    }
+
     /// <summary>Switch the default to <paramref name="id"/> (FAH's cable), storing the original of each role once (never overwrites a
-    /// pending guard). A role already on FAH's cable (left there by a crash whose guard was lost) stores <paramref name="real"/>
-    /// instead (the real device FAH plays to / records), so exit never leaves Windows on a cable that FAH then disables.</summary>
+    /// pending guard). User 13/11: exit gives back exactly what was there, so a role already on the cable stays on it. Only when
+    /// <paramref name="real"/> is given (the cable was disabled before FAH, so it can't have been the user's default: a crash whose
+    /// guard was lost) that role stores the real device instead, so exit never leaves Windows on a cable FAH then disables.
+    /// Mic side (user 29/11) always passes the real mic: exit never leaves the cable as Windows default mic.</summary>
     public void Trocar(string id, string? real = null)
     {
         lock (trava)
         {
             var papeis = new string?[3];
-            for (int p = 0; p < 3; p++) { var o = AtualPapel(saida, p); papeis[p] = o == null || o == id ? real : o; }
+            for (int p = 0; p < 3; p++) { var o = AtualPapel(saida, p); papeis[p] = o == null || (o == id && real != null) ? real : o; }
             if (!File.Exists(arquivoGuarda) && papeis.Any(x => x != null))
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(arquivoGuarda)!);

@@ -21,16 +21,27 @@ sealed class Cfg
         c.Inicio = B("inicio", false); c.Minimizado = B("minimizado", true); c.XBandeja = B("xBandeja", true);
         c.IconeEstado = B("iconeEstado", true); c.BackupDiario = B("backupDiario", true); c.AutoAtualizar = B("autoAtualizar", true);
         if (r.TryGetProperty("backupQtd", out var q) && q.ValueKind == JsonValueKind.Number && q.TryGetInt32(out var n)) c.BackupQtd = Math.Clamp(n, 1, 365);
+        bool v2 = B("atalhosV2", false);    // 04/12: no preset hotkeys; a config saved before keeps the old defaults only if the user re-picks them
         if (r.TryGetProperty("atalhos", out var a) && a.ValueKind == JsonValueKind.Object)
             foreach (var id in Configuracoes.AtalhosPadrao.Keys)
-                if (a.TryGetProperty(id, out var s) && s.ValueKind == JsonValueKind.String) c.Atalhos[id] = s.GetString() ?? "";
+                if (a.TryGetProperty(id, out var s) && s.ValueKind == JsonValueKind.String)
+                {
+                    var t = s.GetString() ?? "";
+                    c.Atalhos[id] = !v2 && Configuracoes.AtalhosAntigos.GetValueOrDefault(id) == t ? "" : t;
+                }
         return c;
     }
 }
 
 static class Configuracoes
 {
+    /// <summary>All empty: the user picks every key (04/12). "segurar" = held mute key, polled, never RegisterHotKey.</summary>
     public static readonly Dictionary<string, string> AtalhosPadrao = new()
+    {
+        ["ligar"] = "", ["mic"] = "", ["preset"] = "", ["abrir"] = "", ["segurar"] = "",
+    };
+    /// <summary>Defaults before 04/12; saved values equal to these are cleared once (flag cfg.atalhosV2, written by the UI).</summary>
+    public static readonly Dictionary<string, string> AtalhosAntigos = new()
     {
         ["ligar"] = "Ctrl + Alt + F", ["mic"] = "Ctrl + Alt + M", ["preset"] = "Ctrl + Alt + →", ["abrir"] = "Ctrl + Alt + A",
     };
@@ -71,12 +82,12 @@ static class Configuracoes
         ["Insert"] = 0x2D, ["Delete"] = 0x2E, ["Home"] = 0x24, ["End"] = 0x23, ["PageUp"] = 0x21, ["PageDown"] = 0x22,
     };
 
-    /// <summary>"Ctrl + Alt + F" -> (modifiers, virtual key); null = unknown key or no modifier.</summary>
-    public static (uint Mods, uint Vk)? Analisar(string texto)
+    /// <summary>"Ctrl + Alt + F" -> (modifiers, virtual key); null = unknown key or no modifier (semMod: a lone key is fine, for the held key).</summary>
+    public static (uint Mods, uint Vk)? Analisar(string texto, bool semMod = false)
     {
         if (string.IsNullOrWhiteSpace(texto)) return null;
         var p = texto.Split(" + ", StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
-        if (p.Length < 2) return null;
+        if (p.Length < (semMod ? 1 : 2)) return null;
         uint mods = 0;
         foreach (var m in p[..^1])
         {
@@ -89,7 +100,7 @@ static class Configuracoes
                 default: return null;
             }
         }
-        if (mods == 0) return null;
+        if (mods == 0 && !semMod) return null;
         string k = p[^1];
         uint vk;
         if (k.Length == 1 && char.IsAsciiLetterOrDigit(k[0])) vk = char.ToUpperInvariant(k[0]);

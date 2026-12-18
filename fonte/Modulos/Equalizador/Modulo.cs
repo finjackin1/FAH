@@ -20,8 +20,12 @@ public sealed class Modulo : IModulo
     public string Nome => "Equalizador";
     public IReadOnlyList<IEfeito> Efeitos { get; }
 
-    public Modulo() => Efeitos = [new Efeito("eq", 40, eq.MudarTaxa, eq.Processar), new Efeito("limit", 95, t => lim.Preparar(t), lim.Processar),
-        new Efeito("eqmic", 40, eqMic.MudarTaxa, eqMic.Processar, Lado.Mic)];
+    public Modulo() => Efeitos = [new Efeito("eq", 40, eq.MudarTaxa, eq.Processar, pre: () => preSom), new Efeito("limit", 95, t => lim.Preparar(t), lim.Processar),
+        new Efeito("eqmic", 40, eqMic.MudarTaxa, eqMic.Processar, Lado.Mic, () => preMic)];
+
+    // overall preamp in use (same rule as Ganho in Filtros.cs), for the host's analyzer
+    double preSom, preMic;
+    static double Pre(Ajuste a) => (a.Ligado ? a.Preamp : 0) + Math.Min(a.CorrecaoPre, 0);
 
     public Equalizador Eq => eq;
     public Equalizador EqMic => eqMic;
@@ -29,8 +33,9 @@ public sealed class Modulo : IModulo
 
     public void Iniciar(IHost h) => host = h;
 
-    // module switch (UI "ligado".eq): off = EQ, tone, AutoEQ and limiter all bypassed
-    bool modOn = true, micOn = true;
+    // module switch: only the mic EQ has one (UI "ligado".eqmic). The Som EQ has none since 04/12 (0 / flat = off), so an old
+    // saved "ligado".eq = false is ignored
+    bool micOn = true;
     (Ajuste aj, bool limite, double teto) ultimo = (new Ajuste { Ligado = false, TomLigado = false }, false, -1);
     Ajuste? ultimoMic;
 
@@ -38,10 +43,16 @@ public sealed class Modulo : IModulo
     {
         if (chave == "ligado")
         {
-            modOn = !v.TryGetProperty("eq", out var x) || x.ValueKind == JsonValueKind.True || (x.ValueKind == JsonValueKind.Number && x.GetDouble() != 0);
             micOn = !v.TryGetProperty("eqmic", out var xm) || xm.ValueKind == JsonValueKind.True || (xm.ValueKind == JsonValueKind.Number && xm.GetDouble() != 0);
             Aplicar();
             return false;                       // shared key
+        }
+        if (chave == "ab")
+        {
+            var (lado, off) = LerAB(v);
+            if (lado == "mic") offMic = off; else if (lado == "som") offSom = off; else return false;
+            Aplicar();
+            return false;                       // shared key (Espacial / Microfone take their items too)
         }
         if (chave == "eqmic") { ultimoMic = Ler(v).Item1; Aplicar(); return false; }   // shared: the mic module takes LIMIT/teto for its limiter
         if (chave != "eq2") return false;
@@ -52,9 +63,32 @@ public sealed class Modulo : IModulo
 
     void Aplicar()
     {
-        eq.Definir(modOn ? ultimo.aj : new Ajuste { Ligado = false, TomLigado = false });
-        lim.TetoDb = ultimo.teto; lim.Ligado = modOn && ultimo.limite;
-        eqMic.Definir(micOn && ultimoMic != null ? ultimoMic : new Ajuste { Ligado = false, TomLigado = false });
+        var som = Sem(ultimo.aj, offSom);
+        eq.Definir(som); preSom = Pre(som);
+        lim.TetoDb = ultimo.teto; lim.Ligado = ultimo.limite;
+        var voz = micOn && ultimoMic != null ? Sem(ultimoMic, offMic) : new Ajuste { Ligado = false, TomLigado = false };
+        eqMic.Definir(voz); preMic = Pre(voz);
+    }
+
+    // A/B hold (key "ab", never saved): items bypassed while the button is held; an item already off stays off
+    IReadOnlySet<string> offSom = new HashSet<string>(), offMic = new HashSet<string>();
+
+    static Ajuste Sem(Ajuste a, IReadOnlySet<string> off) => off.Count == 0 ? a : a with
+    {
+        Bandas = off.Contains("equ") ? [] : a.Bandas,   // B drops the EQ bands only: the preamp stays (user 15/12), so the loudness is the same on A and B
+        TomLigado = a.TomLigado && !off.Contains("tone"),
+        Correcao = off.Contains("autoeq") ? [] : a.Correcao,
+        CorrecaoPre = off.Contains("autoeq") ? 0 : a.CorrecaoPre,
+    };
+
+    /// <summary>"ab" {lado, off: [ids]} -> side + set of ids.</summary>
+    public static (string? lado, IReadOnlySet<string> off) LerAB(JsonElement v)
+    {
+        var s = new HashSet<string>();
+        string? lado = v.ValueKind == JsonValueKind.Object && v.TryGetProperty("lado", out var l) && l.ValueKind == JsonValueKind.String ? l.GetString() : null;
+        if (v.ValueKind == JsonValueKind.Object && v.TryGetProperty("off", out var o) && o.ValueKind == JsonValueKind.Array)
+            foreach (var x in o.EnumerateArray()) if (x.ValueKind == JsonValueKind.String) s.Add(x.GetString()!);
+        return (lado, s);
     }
 
     /// <summary>UI state -> engine settings. Fields: modo, equ, tone, limit, pre, g[], bass, treble, teto, bandas[{t,f,g,q,on}].</summary>
@@ -97,11 +131,13 @@ public sealed class Modulo : IModulo
             }
         }
         var aj = new Ajuste { Ligado = B("equ", true), Preamp = Math.Clamp(N(v, "pre"), -24, 24), TomLigado = B("tone", true), Graves = Math.Clamp(N(v, "bass"), -15, 15), Agudos = Math.Clamp(N(v, "treble"), -15, 15), Bandas = bandas, Correcao = corr, CorrecaoPre = corrPre };
-        return (aj, B("limit", false), Math.Clamp(N(v, "teto", -1), -30, 0));
+        double teto = Math.Clamp(N(v, "teto", -1), -30, 0);
+        return (aj, B("limit", true) && teto < 0, teto);   // no switch any more: ceiling at 0 dB = off ("limit" only in old states)
     }
 
-    sealed class Efeito(string id, int pos, Action<int> preparar, SpanAcao proc, Lado lado = Lado.Som) : IEfeito
+    sealed class Efeito(string id, int pos, Action<int> preparar, SpanAcao proc, Lado lado = Lado.Som, Func<double>? pre = null) : IEfeitoGanho
     {
+        public double PreDb => pre?.Invoke() ?? 0;
         public string Id => id;
         public Lado Lado => lado;
         public int Posicao => pos;

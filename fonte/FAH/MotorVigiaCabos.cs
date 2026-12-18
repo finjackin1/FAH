@@ -3,9 +3,9 @@
 // comes back (Som on its first cable, a mic waiting for a 2nd cable, a path that lost its cable). Acts only when the detection differs
 // from what FAH holds, so a steady PC costs one endpoint listing per 30 s and logs nothing. Never installs a cable on its own (that
 // stays at start and on the UI button): a driver update briefly removing endpoints must not start a download.
-// Parking (user 08/11, "liga ao usar, desliga ao parar"): Som/mic turned off by the user -> its cable pair is turned off in Windows
-// (after the default was given back); turned on again right before the path opens. Listed in cabos-desligados.json first, so a crash
-// still gets them back on next start (AtivarCabos). Voicemeeter (loopback of the user's own mixer) is never parked.
+// Parking (user 08/11, "liga ao usar, desliga ao parar"): Som/mic turned off by the user -> the sides of its pair that FAH itself
+// turned on go off in Windows (after the default was given back); on again right before the path opens. A side that was already on
+// before FAH is never touched (user 13/11: cables end as they were). Voicemeeter (loopback of the user's own mixer) is never parked.
 using System.IO;
 using System.Text.Json;
 using FAH.Audio;
@@ -39,6 +39,7 @@ sealed partial class Motor
         if (Interlocked.Exchange(ref vigiando, 1) == 1) return;
         try
         {
+            RecuperarAparelhos();                                  // real output/mic gone or back (MotorAparelhos.cs)
             string? motivo = null;
             bool somParado; lock (estacionados) somParado = estacionados.ContainsKey("som");
             if (!somParado)
@@ -75,8 +76,9 @@ sealed partial class Motor
     void Estacionar(string lado, Cabo? c)
     {
         if (c == null || c.Loopback || encerrando || Environment.GetEnvironmentVariable("FAH_SIMULAR_PADRAO") != null) return;
-        string[] ids = [.. new[] { c.Tocar.Id, c.Captar.Id }.Distinct()];
-        lock (estacionados) { estacionados[lado] = ids; GravarEstacionados(); }
+        string[] ids = [.. new[] { c.Tocar.Id, c.Captar.Id }.Distinct().Where(FahLigou)];
+        if (ids.Length == 0) return;
+        lock (estacionados) estacionados[lado] = ids;
         int hr = 0;
         foreach (var id in ids) { int h; try { h = PadraoWindows.Visivel(id, false); } catch (Exception e) { h = e.HResult; } if (h != 0 && hr == 0) hr = h; }
         Log(hr == 0 ? $"cabo do {lado} desligado no Windows (parado): {c.Tocar.Nome}" : $"cabo do {lado} não desligou: 0x{hr:x8}");
@@ -86,7 +88,7 @@ sealed partial class Motor
     void Desestacionar(string lado)
     {
         string[]? ids;
-        lock (estacionados) { if (!estacionados.Remove(lado, out ids)) return; GravarEstacionados(); }
+        lock (estacionados) if (!estacionados.Remove(lado, out ids)) return;
         int hr = 0;
         foreach (var id in ids) { int h; try { h = PadraoWindows.Visivel(id, true); } catch (Exception e) { h = e.HResult; } if (h != 0 && hr == 0) hr = h; }
         bool ok = false;
@@ -102,18 +104,5 @@ sealed partial class Motor
             return ids.All(id => { using var d = en.GetDevice(id); return d.State == DeviceState.Active; });
         }
         catch { return false; }
-    }
-
-    string[] IdsEstacionados() { lock (estacionados) return [.. estacionados.Values.SelectMany(x => x).Distinct()]; }
-
-    // caller holds the lock on estacionados
-    void GravarEstacionados()
-    {
-        try
-        {
-            var ids = estacionados.Values.SelectMany(x => x).Distinct().ToArray();
-            if (ids.Length == 0) File.Delete(ArqCabos); else File.WriteAllText(ArqCabos, JsonSerializer.Serialize(ids));
-        }
-        catch (Exception e) { Log("cabos parados: " + e.Message); }
     }
 }

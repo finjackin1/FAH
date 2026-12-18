@@ -17,8 +17,9 @@ const UI = (() => {
     volta: '<path d="M15 4 7 12l8 8"/>', efeitos: '<path d="M2 12c2.5 0 2.5-6 5-6s2.5 12 5 12 2.5-12 5-12 2.5 6 5 6"/>', seta: '<path d="M9 5l7 7-7 7"/>',
     clone: '<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/>',
     salva: '<path d="M18 21l-6-4-6 4V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z"/>',
-    desvio: '<path d="M2 17h6.5M15.5 17H22"/><path d="M4.5 17V8.5a2 2 0 0 1 2-2h11a2 2 0 0 1 2 2V17"/><path d="M11 4l2.5 2.5L11 9"/><rect x="8.5" y="13" width="7" height="8" rx="1.5" fill="currentColor" stroke="none" opacity=".45"/>',   // bypass (31/10): line through a block + a path around it
+    desvio: '<path d="M2 15h3V8a3 3 0 0 1 3-3h6a3 3 0 0 1 3 3v7h5"/><path d="M19.5 12.5L22 15l-2.5 2.5"/><rect x="9" y="12" width="4" height="7" rx="1"/>',   // bypass (04/12): signal goes around a block and out. Sources: en.wikipedia.org/wiki/Bypass_(telecommunications), agdlab.eu arrow-bypass icon; power symbol read as on/off (Cubase, Cakewalk forums)
     elo: '<path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/>',
+    abaixa: '<path d="M3 9.5h3.5L11 6v12l-4.5-3.5H3z"/><path d="M18 5v12M15 14l3 3 3-3"/>',             // others go down while you speak: speaker + arrow down
     alto: '<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7"/>', mudo: '<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 9l5 6M22 9l-5 6"/>',
   };
   const ico = (n) => `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${SV[n] || ''}</svg>`;
@@ -33,7 +34,7 @@ const UI = (() => {
     select: (txt, d = {}) => `<span class="c-select" data-c="select"${at(d)}>${txt}</span>`,
     chips: (itens, d = {}) => `<div class="c-chips">${itens.map(([t, on]) => `<span class="${on ? 'on' : ''}" data-c="chip"${at(d)}>${t}</span>`).join('')}</div>`,
     mudo: (on, d = {}) => `<button class="c-mudo ${on ? 'on' : ''}" data-c="mudo"${at(d)}>${ico(on ? 'mudo' : 'alto')}</button>`,
-    segmento: (opcoes, ativo, d = {}) => `<div class="c-segmento">${opcoes.map(([id, t]) => `<button class="${id === ativo ? 'on' : ''}" data-c="segmento" data-v="${id}"${at(d)}>${t}</button>`).join('')}</div>`,
+    segmento: (opcoes, ativo, d = {}) => `<div class="c-segmento">${opcoes.map(([id, t, dica]) => `<button class="${id === ativo ? 'on' : ''}" data-c="segmento" data-v="${id}"${dica ? ` title="${dica}" aria-label="${dica}"` : ''}${at(d)}>${t}</button>`).join('')}</div>`,
     linha: (rotulo, controle, larga) => `<div class="c-linha ${larga ? 'lg' : ''}"><span>${rotulo}</span>${controle}</div>`,
     // number for labels: up to `casas` decimals, comma, no trailing zeros (real value stays untouched in the state)
     num: (v, casas = 1) => String(Math.round(v * 10 ** casas) / 10 ** casas).replace('.', ','),
@@ -45,7 +46,27 @@ const UI = (() => {
     escalas: {},
     // move a slider from code (preset etc.): position + real value, no event
     poe: (el, v) => { el.dataset.v = v; el.querySelector('.nv').style.width = v + '%'; },
+    // voice meter (mic): scale -60..0 dBFS, ideal band -24..-12 dBFS RMS marked, peak tick, target tick, dot = voice gate open.
+    // Updated in place with UI.medir(el, {rms, pico, aberto}); never redrawn.
+    medidor: (d = {}) => `<div class="c-medidor"${at(d)} data-dica="Volume da sua voz|A faixa clara é o volume ideal para chamadas. Verde: bom. Amarelo: alto. Vermelho: estourando.|A bolinha acende quando o microfone abre para a sua voz"><div class="tr"><em class="fx"></em><i></i><b class="pk"></b><b class="al"></b></div><span class="ab"></span></div>`,
+    medir: (el, { rms = -90, pico = 0, aberto = false, alvo } = {}) => { if (!el) return;
+      const pc = (db) => Math.max(0, Math.min(100, (db + 60) / 0.6));
+      el.querySelector('i').style.width = Math.max(2, pc(rms)) + '%';
+      el.querySelector('.pk').style.left = pc(20 * Math.log10(pico + 1e-6)) + '%';
+      const al = el.querySelector('.al'); al.style.display = alvo == null ? 'none' : ''; if (alvo != null) al.style.left = alvo + '%';
+      el.classList.toggle('alto', rms > -12); el.classList.toggle('estoura', pico > 0.89);
+      el.querySelector('.ab').classList.toggle('on', !!aberto); },
   };
+  document.head.insertAdjacentHTML('beforeend', `<style>
+  .c-medidor{display:flex;align-items:center;gap:8px;min-width:0}
+  .c-medidor .tr{flex:1;height:14px;border-radius:7px;background:#111;position:relative;overflow:hidden}
+  .c-medidor .fx{position:absolute;top:0;bottom:0;left:60%;width:20%;background:rgba(48,209,88,.16);box-shadow:inset 1px 0 rgba(48,209,88,.5),inset -1px 0 rgba(48,209,88,.5)}
+  .c-medidor i{position:absolute;left:0;top:3px;bottom:3px;border-radius:4px;background:#30d158;transition:width .1s,background .2s}
+  .c-medidor.alto i{background:#ffd60a}.c-medidor.estoura i{background:#ff453a}
+  .c-medidor .pk{position:absolute;top:2px;bottom:2px;width:2px;border-radius:1px;background:rgba(255,255,255,.75);transition:left .15s}
+  .c-medidor .al{position:absolute;top:0;bottom:0;width:2px;background:#fff;transition:left .2s}
+  .c-medidor .ab{width:10px;height:10px;border-radius:50%;flex:none;background:var(--controle-forte);transition:background .15s,box-shadow .15s}
+  .c-medidor .ab.on{background:#30d158;box-shadow:0 0 8px rgba(48,209,88,.7)}</style>`);
 
   // right-click value box (themed): opens over the control with the real value; Enter applies, Esc or click away cancels.
   // o = { texto: current value as text, ler(texto) -> number or NaN, aplicar(number) }

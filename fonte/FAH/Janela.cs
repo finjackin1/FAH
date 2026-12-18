@@ -9,7 +9,7 @@ using Microsoft.Web.WebView2.WinForms;
 
 namespace FAH;
 
-sealed class Janela : Form
+sealed class Janela : JanelaSemMoldura
 {
     readonly Motor motor;
     readonly Mesa mesa = new();
@@ -18,7 +18,6 @@ sealed class Janela : Form
     readonly System.Windows.Forms.Timer relogio = new() { Interval = 100 };
     readonly NotifyIcon bandeja = new() { Text = "FAH" };
     bool pronto, sair, micIniciado;
-    const int Borda = 5;                              // resize edge around the WebView
     // screens are laid out for 1280x720 CSS px; any window size = same layout zoomed to fit (no scroll ever)
     const float BaseL = 1280, BaseA = 720;
     static readonly Dictionary<string, Size> Tamanhos = new() { ["max"] = new(1440, 810), ["min"] = new(1080, 608) };   // 16:9
@@ -45,17 +44,22 @@ sealed class Janela : Form
     {
         motor = m;
         cfg = Cfg.De(m.Estado.TryGetValue("cfg", out var c0) ? c0 : null);
+        vigia.AoMudar = a => MandarUI("programas", new { abertos = a });
+        if (m.Estado.TryGetValue("eq2", out var e2)) EqExtras(e2);
+        dormir.Tick += (_, _) => Dormir();
         if (oculto && cfg.Minimizado) { escondido = true; Opacity = 0; }
         if (cfg.Inicio) Configuracoes.AplicarInicio(true);       // also rewrites the path if the folder moved
         resultadoAtt = Atualizador.ResultadoDaUltima();
         Text = "FAH";
         if (m.Estado.TryGetValue("tam", out var t) && t.ValueKind == JsonValueKind.String && Tamanhos.ContainsKey(t.GetString()!)) tam = t.GetString()!;
-        var s0 = Px(Tamanhos[tam]); ClientSize = new Size(s0.Width + 2 * Borda, s0.Height + 2 * Borda);
-        MinimumSize = Px(new Size(800, 450));
-        StartPosition = FormStartPosition.CenterScreen;
+        FormBorderStyle = FormBorderStyle.None;       // own title bar (ui/base/barra.js); resize borders: JanelaSemMoldura
+        // 25/11: the VISIBLE area gets the chosen size (the invisible resize borders go around it), centered on the work area
+        // of the monitor under the mouse (what CenterScreen did)
+        var s0 = Px(Tamanhos[tam]); var a0 = Screen.FromPoint(Cursor.Position).WorkingArea;
+        StartPosition = FormStartPosition.Manual;
+        PorVisivel(new Rectangle(Math.Max(a0.X, a0.X + (a0.Width - s0.Width) / 2), Math.Max(a0.Y, a0.Y + (a0.Height - s0.Height) / 2), s0.Width, s0.Height));
+        AtualizarMinimo();
         BackColor = Color.FromArgb(28, 28, 30);
-        FormBorderStyle = FormBorderStyle.None;       // own title bar (uiasearra.js)
-        Padding = new Padding(Borda);
         var ico = Path.Combine(Base.Ui, "fah.ico");
         Icon = File.Exists(ico) ? new Icon(ico) : SystemIcons.Application;
         Controls.Add(web);
@@ -65,25 +69,25 @@ sealed class Janela : Form
         bandeja.ContextMenuStrip.Items.Add("Sair", null, (_, _) => Sair());
         bandeja.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) Mostrar(); };
         bandeja.Visible = true;
-        Resize += (_, _) => { Padding = new Padding(WindowState == FormWindowState.Maximized ? 0 : Borda); Lembrar(); Zoom(); if (pronto) Mandar("janela", new { max = WindowState == FormWindowState.Maximized, tam }); };
+        Resize += (_, _) => { AjustarVisibilidade(); Lembrar(); Zoom(); if (pronto) Mandar("janela", new { max = WindowState == FormWindowState.Maximized, tam }); };
         // other monitor with another scale: Windows' suggested size and the old-scale MinimumSize fought and left the window/zoom wrong
         // until "hold maximize". Now: new-scale minimum, then the same CSS size again, zoom refit
-        DpiChanged += (_, _) => { dpiMudando = true; MinimumSize = Px(new Size(800, 450)); BeginInvoke(AjustarDpi); };
+        DpiChanged += (_, _) => { dpiMudando = true; AtualizarMinimo(); BeginInvoke(AjustarDpi); };
         Lembrar();
-        motor.AoEnviar = (t, d) => { if (pronto && IsHandleCreated) BeginInvoke(() => Mandar(t, d)); };
+        motor.AoEnviar = (t, d) => { if (pronto && IsHandleCreated && !(oculta && t is "micvoz" or "micauto")) BeginInvoke(() => Mandar(t, d)); };
         mesa.Log = Base.Log; mesa.SaidaFah = () => motor.SaidaAtual; mesa.MicFah = () => motor.MicAtual; mesa.CaboMicFah = () => motor.CaboMicAtual; /* 01/11 user: 7.1 path untouched, Line 1 no longer follows the fader: mesa.CaboSomPar = () => motor.CaboSomEntrada; */ /* 01/11: mic fader moves only the device (outside writer answers when Line 2 leaves 87.5): mesa.CaboMicPar = () => motor.CaboMicEntrada; */ mesa.Icone = IconePng;
         mesa.AoMudar = d => { if (pronto && IsHandleCreated) BeginInvoke(() => Mandar("mixer", d)); };
         mesa.AoNivel = d => { if (pronto && IsHandleCreated) BeginInvoke(() => Mandar("mixniv", d)); };
+        mesa.Aviso = t => MandarUI("aviso", new { tipo = "erro", texto = t });
         mesa.AoFixar = l => motor.Receber("mixfixos", JsonSerializer.SerializeToElement(l));
         if (m.Estado.TryGetValue("mixfixos", out var fx)) try { mesa.Fixos = fx.Deserialize<List<Fixo>>() ?? []; } catch { }
-        mesa.AoRegrar = l => motor.Receber("mixregras", JsonSerializer.SerializeToElement(l));
-        if (m.Estado.TryGetValue("mixregras", out var rg)) try { mesa.Regras = rg.Deserialize<List<Regra>>() ?? []; } catch { }
         // 02/11 copies with their own volume: Mesa holds the original's session at the floor, the copy undoes it (MotorCopiaVol)
         mesa.Independente = motor.Independente; mesa.HaCopias = motor.HaCopiasProprias;
         motor.Sessao = x => mesa.Sessao.TryGetValue(x, out var s) ? s : null; motor.AoMudarCopias = mesa.Acordar;
         mesa.Vigiar();
         barra = new Barra(mesa);                      // wheel over a taskbar icon = that program's volume (Mixer programs only)
-        relogio.Tick += (_, _) => { AtualizarBandeja(); if (pronto && (motor.Ligado || motor.MicLigado)) Mandar("niveis", motor.Niveis()); };
+        relogio.Tick += (_, _) => { AtualizarBandeja(); if (pronto && !oculta && (motor.Ligado || motor.MicLigado)) Mandar("niveis", motor.Niveis()); };
+        relogioEsp.Tick += (_, _) => MandarEspectro();
         Load += async (_, _) => await Iniciar();
         // daily backup ~60 s after start, update check ~20 s after start (both off the UI thread / async)
         Task.Run(async () =>
@@ -131,7 +135,7 @@ sealed class Janela : Form
     }
 
     // ---- global hotkeys
-    [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr h, int id, uint mods, uint vk);
+    [DllImport("user32.dll", SetLastError = true)] static extern bool RegisterHotKey(IntPtr h, int id, uint mods, uint vk);
     [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr h, int id);
 
     void SoltarAtalhos() { for (int i = 1; i <= IdsAtalho.Length; i++) UnregisterHotKey(Handle, i); }
@@ -145,18 +149,172 @@ sealed class Janela : Form
             string id = IdsAtalho[i], s = cfg.Atalhos.GetValueOrDefault(id, "");
             if (s == "") continue;
             var a = Configuracoes.Analisar(s);
-            if (a == null || !RegisterHotKey(Handle, i + 1, a.Value.Mods | 0x4000, a.Value.Vk))   // 0x4000 = MOD_NOREPEAT
+            if (a == null) { atalhosFalha.Add(id); Base.Log($"atalho {id} ({s}): teclas inválidas"); continue; }
+            if (!RegisterHotKey(Handle, i + 1, a.Value.Mods | 0x4000, a.Value.Vk))   // 0x4000 = MOD_NOREPEAT
             {
-                atalhosFalha.Add(id); Base.Log($"atalho {id} ({s}): não registrou");
+                int err = Marshal.GetLastWin32Error();     // 1409 = ERROR_HOTKEY_ALREADY_REGISTERED (another program owns the keys)
+                atalhosFalha.Add(id); Base.Log($"atalho {id} ({s}): não registrou, erro {err}");
             }
+            else Base.Log($"atalho {id} ({s}): registrado");
         }
+        ArmarSegurar();
+        AvisarAtalhos();
     }
 
-    protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); RegistrarAtalhos(); }
-    protected override void OnHandleDestroyed(EventArgs e) { SoltarAtalhos(); base.OnHandleDestroyed(e); }
+    // ---- "Segurar para mudo": RegisterHotKey has no key-up, so the held key is polled with GetAsyncKeyState every 10 ms
+    // (global key state, the key still reaches the focused program). Runs only while a key is set.
+    [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
+    System.Threading.Timer? seguraTimer;
+    (uint Mods, uint Vk)? seguraTecla;
+    bool seguraBaixo;
+
+    void ArmarSegurar()
+    {
+        string s = cfg.Atalhos.GetValueOrDefault("segurar", "");
+        var k = s == "" ? null : Configuracoes.Analisar(s, true);
+        if (s != "" && k == null) Base.Log($"atalho segurar ({s}): teclas inválidas");
+        if (k == seguraTecla) return;
+        seguraTecla = k;
+        seguraTimer?.Dispose(); seguraTimer = null;
+        if (seguraBaixo) { seguraBaixo = false; motor.Momentaneo("micsegura", JsonSerializer.SerializeToElement(false)); }
+        if (k == null) return;
+        Base.Log($"atalho segurar ({s}): armado");
+        seguraTimer = new System.Threading.Timer(_ => VerSegurar(), null, 0, 10);
+    }
+
+    void VerSegurar()
+    {
+        if (seguraTecla is not { } k) return;
+        static bool D(int vk) => GetAsyncKeyState(vk) < 0;
+        bool baixo = D((int)k.Vk)
+            && ((k.Mods & 2) == 0 || D(0x11)) && ((k.Mods & 1) == 0 || D(0x12)) && ((k.Mods & 4) == 0 || D(0x10))
+            && ((k.Mods & 8) == 0 || D(0x5B) || D(0x5C));
+        if (baixo == seguraBaixo) return;
+        seguraBaixo = baixo;
+        motor.Momentaneo("micsegura", JsonSerializer.SerializeToElement(baixo));
+        MandarUI("micsegura", baixo);
+    }
+
+    /// <summary>Hotkeys another program owns: one notice on the screen (Settings shows "Em uso" next to each).</summary>
+    void AvisarAtalhos()
+    {
+        if (!pronto || atalhosFalha.Count == 0) return;
+        var nomes = atalhosFalha.Select(id => cfg.Atalhos.GetValueOrDefault(id, ""));
+        MandarUI("aviso", new { texto = "Atalho em uso por outro programa: " + string.Join(", ", nomes) + ". Escolha outras teclas em Configurações." });
+    }
+
+    protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); RegistrarAtalhos(); RegistrarAtalhosPreset(); }
+    protected override void OnHandleDestroyed(EventArgs e) { SoltarAtalhos(); SoltarAtalhosPreset(); base.OnHandleDestroyed(e); }
+
+    // ---- 04/12 preset hotkeys and program rules of the Som EQ preset manager (eq-presets.js), read from the eq2 state the page saves.
+    // Peace: "attach a hotkey to your configuration to activate it quickly within other software (a game for example)".
+    const int IdPreset = 100, MaxPreset = 64;               // RegisterHotKey ids 100.. (the Settings ones are 1..4)
+    List<(string Nome, string Tecla)> atalhosPre = [];
+    string assinaturaPre = "";
+    int registradosPre;
+    readonly List<string> atalhosPreFalha = [];
+    readonly VigiaProgramas vigia = new();
+
+    void EqExtras(JsonElement eq)
+    {
+        if (eq.ValueKind != JsonValueKind.Object) return;
+        var at = new List<(string, string)>();
+        if (eq.TryGetProperty("teclas", out var a) && a.ValueKind == JsonValueKind.Object)
+            foreach (var p in a.EnumerateObject())
+                if (p.Value.ValueKind == JsonValueKind.String && p.Value.GetString() is { Length: > 0 } s) at.Add((p.Name, s));
+        string sig = string.Join("\n", at.Select(x => x.Item1 + "\t" + x.Item2));
+        if (sig != assinaturaPre) { assinaturaPre = sig; atalhosPre = at; RegistrarAtalhosPreset(); }
+        var r = new List<string>();
+        if (eq.TryGetProperty("programas", out var pr) && pr.ValueKind == JsonValueKind.Object) foreach (var p in pr.EnumerateObject()) r.Add(p.Name);
+        vigia.Regras(r);
+    }
+
+    void SoltarAtalhosPreset() { for (int i = 0; i < registradosPre; i++) UnregisterHotKey(Handle, IdPreset + i); registradosPre = 0; }
+
+    void RegistrarAtalhosPreset()
+    {
+        if (!IsHandleCreated) return;
+        SoltarAtalhosPreset(); atalhosPreFalha.Clear();
+        registradosPre = Math.Min(atalhosPre.Count, MaxPreset);
+        for (int i = 0; i < registradosPre; i++)
+        {
+            var (nome, s) = atalhosPre[i]; var k = Configuracoes.Analisar(s);
+            if (k == null || !RegisterHotKey(Handle, IdPreset + i, k.Value.Mods | 0x4000, k.Value.Vk))   // 0x4000 = MOD_NOREPEAT
+            {
+                atalhosPreFalha.Add(nome); Base.Log($"atalho do preset {nome} ({s}): não registrou");
+            }
+        }
+        if (pronto) Mandar("eqatalhos", new { falha = atalhosPreFalha.ToArray() });
+    }
+
+    // programs with a window now, for "Adicionar programa": rule key (process name), name people know (file description), exe, icon
+    void ListarProgramas() => Task.Run(() =>
+    {
+        var l = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase); int eu = Environment.ProcessId;
+        foreach (var p in System.Diagnostics.Process.GetProcesses())
+            using (p)
+                try
+                {
+                    if (p.Id == eu || p.MainWindowHandle == IntPtr.Zero || string.IsNullOrEmpty(p.MainWindowTitle) || l.ContainsKey(p.ProcessName)) continue;
+                    string? arq = null; try { arq = p.MainModule?.FileName; } catch { }   // elevated / protected: no path, no icon
+                    l[p.ProcessName] = Programa(p.ProcessName, arq);
+                }
+                catch { }
+        MandarUI("listaprogramas", new { itens = l.Values.ToArray() });
+    });
+
+    static object Programa(string proc, string? arq)
+    {
+        string nome = proc;
+        try
+        {
+            if (arq != null)
+            {
+                var v = System.Diagnostics.FileVersionInfo.GetVersionInfo(arq);
+                nome = !string.IsNullOrWhiteSpace(v.FileDescription) ? v.FileDescription.Trim() : !string.IsNullOrWhiteSpace(v.ProductName) ? v.ProductName.Trim() : proc;
+            }
+        }
+        catch { }
+        string? ico = null; try { if (arq != null) ico = IconePng(arq); } catch { }
+        return new { x = proc.ToLowerInvariant(), nome, arq, ico };
+    }
+
+    void ProcurarPrograma()
+    {
+        using var dlg = new OpenFileDialog { Title = "Escolher programa", Filter = "Programas (*.exe)|*.exe", InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles) };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string arq = dlg.FileName;
+        Task.Run(() => MandarUI("programaescolhido", Programa(Path.GetFileNameWithoutExtension(arq), arq)));
+    }
+
+    void Icones(JsonElement arqs)
+    {
+        var l = arqs.ValueKind == JsonValueKind.Array ? arqs.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!).Distinct().Take(64).ToList() : [];
+        Task.Run(() =>
+        {
+            var r = new Dictionary<string, string>();
+            foreach (var a in l) try { if (File.Exists(a) && IconePng(a) is { } png) r[a] = png; } catch { }
+            MandarUI("icones", r);
+        });
+    }
+
+    // preset export: the page has no file access, so the save window is here
+    void SalvarArquivo(string nome, string texto)
+    {
+        nome = string.Concat(nome.Split(Path.GetInvalidFileNameChars())).Trim();
+        using var dlg = new SaveFileDialog
+        {
+            Title = "Exportar presets", Filter = "Presets do FAH (*.fahpreset)|*.fahpreset", DefaultExt = "fahpreset", AddExtension = true,
+            InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), FileName = nome == "" ? "Presets do FAH" : nome,
+        };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        try { File.WriteAllText(dlg.FileName, texto, new System.Text.UTF8Encoding(false)); Mandar("arquivosalvo", new { ok = true, nome = Path.GetFileName(dlg.FileName) }); }
+        catch (Exception e) { Base.Log("exportar presets: " + e.Message); Mandar("arquivosalvo", new { ok = false }); }
+    }
 
     void Atalho(int id)
     {
+        if (id >= IdPreset && id < IdPreset + registradosPre) { if (pronto) Mandar("atalho", new { acao = "usar", nome = atalhosPre[id - IdPreset].Nome }); return; }
         switch (id >= 1 && id <= IdsAtalho.Length ? IdsAtalho[id - 1] : "")
         {
             case "ligar": AtalhoLigar(); break;
@@ -182,22 +340,13 @@ sealed class Janela : Form
         }
     }
 
-    /// <summary>Windows mute of the physical mic (the one FAH listens to, else the Windows default).</summary>
+    /// <summary>Mute inside FAH's mic chain (key "micmudo"): the voice going into the cable is silenced; no Windows device is touched.</summary>
     void AtalhoMic()
     {
-        string nome = motor.MicLigado ? motor.MicAtual ?? "" : "";
-        Task.Run(() =>
-        {
-            try
-            {
-                var ap = Aparelhos.Achar(false, nome);
-                if (ap == null) { MandarUI("aviso", new { tipo = "erro", texto = "Não achei o microfone." }); return; }
-                using var d = Aparelhos.Abrir(ap.Id);
-                var v = d.AudioEndpointVolume; v.Mute = !v.Mute;
-                MandarUI("aviso", new { texto = v.Mute ? "Microfone no mudo" : "Microfone ligado de novo" });
-            }
-            catch (Exception e) { Base.Log("atalho mic: " + e.Message); MandarUI("aviso", new { tipo = "erro", texto = "Não consegui mudar o microfone." }); }
-        });
+        bool mudo = !(motor.Estado.TryGetValue("micmudo", out var v) && v.ValueKind == JsonValueKind.True);
+        motor.Receber("micmudo", JsonSerializer.SerializeToElement(mudo));
+        MandarUI("micmudo", mudo);
+        MandarUI("aviso", new { texto = mudo ? "Microfone no mudo" : "Microfone ligado de novo" });
     }
 
     // ---- Settings (cfg) and info for the screen
@@ -264,19 +413,6 @@ sealed class Janela : Form
                 Mandar("aviso", new { tipo = "erro", texto = "Não consegui usar esse backup." });
             }
         }
-    }
-
-    // 3D screen: pick a song to place around the head (the UI puts the path into state f3d.arq)
-    void EscolherAudio3D()
-    {
-        using var dlg = new OpenFileDialog
-        {
-            Title = "Escolher uma música para o som 3D",
-            Filter = "Áudio (*.mp3;*.wav;*.m4a;*.aac;*.flac;*.wma;*.ogg)|*.mp3;*.wav;*.m4a;*.aac;*.flac;*.wma;*.ogg|Todos os arquivos (*.*)|*.*",
-            InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyMusic),
-        };
-        if (dlg.ShowDialog(this) != DialogResult.OK) return;
-        Mandar("f3darq", new { arq = dlg.FileName, nome = Path.GetFileName(dlg.FileName) });
     }
 
     // ---- updater
@@ -355,12 +491,18 @@ sealed class Janela : Form
         Sair();                                           // normal exit: Windows default sound goes back
     }
 
+    // startup timing in the log: ms since the process started (where the window "takes long to draw": engine, WebView2 cold start or the page)
+    static void Tempo(string quando) => Base.Log($"tempo: {quando} +{(DateTime.Now - System.Diagnostics.Process.GetCurrentProcess().StartTime).TotalMilliseconds:0} ms");
+
     async Task Iniciar()
     {
         try
         {
+            Tempo("janela carregou");
             var env = await CoreWebView2Environment.CreateAsync(null, Base.Pasta("webview"));
+            Tempo("webview: ambiente criado");
             await web.EnsureCoreWebView2Async(env);
+            Tempo("webview: pronto para navegar");
         }
         catch (Exception e)
         {
@@ -378,31 +520,139 @@ sealed class Janela : Form
             sair = true; Close();                     // normal exit path: Motor.Dispose gives the Windows default back
             return;
         }
-        var cw = web.CoreWebView2;
+        var cw = web.CoreWebView2; nucleoWeb = cw;
         cw.Settings.AreDefaultContextMenusEnabled = false;
         cw.Settings.IsStatusBarEnabled = false;
         cw.Settings.IsZoomControlEnabled = false;     // Ctrl+wheel would break the fit
         cw.Settings.AreDevToolsEnabled = Environment.GetEnvironmentVariable("FAH_DEVTOOLS") == "1";
-        cw.SetVirtualHostNameToFolderMapping("fah.local", Base.Ui, CoreWebView2HostResourceAccessKind.Allow);
+        // 14/12: "fah.local" made the first page wait ~2.3 s (WebView2 tries to resolve a .local name and times out: WebView2Feedback #2381); *.localhost is loopback by definition (RFC 6761), no lookup
+        cw.SetVirtualHostNameToFolderMapping("fah.localhost", Base.Ui, CoreWebView2HostResourceAccessKind.Allow);
         // saved state goes in before any screen script runs (modules read App.estado when they register)
         await cw.AddScriptToExecuteOnDocumentCreatedAsync("window.FAH_SALVO=" + JsonSerializer.Serialize(motor.Estado) + ";window.FAH_DEV=" + (Base.Dev ? "true" : "false") + ";window.FAH_ZERO=" + (Base.Zero ? "true" : "false") + ";window.FAH_DISP=" + JsonSerializer.Serialize(Dispositivos()) + ";");
         cw.WebMessageReceived += (_, e) => Recebeu(e.WebMessageAsJson);
-        cw.NavigationCompleted += (_, _) => { pronto = true; Zoom(); Mandar("janela", new { max = WindowState == FormWindowState.Maximized, tam }); motor.Status(); motor.CaboStatus(); motor.PaginaPronta(); relogio.Start(); if (!micIniciado) { micIniciado = true; Task.Run(motor.MicInicio); } else motor.StatusMic();
+        cw.ContentLoading += (_, _) => Tempo("página: começou a chegar");
+        cw.DOMContentLoaded += (_, _) => Tempo("página: montada (DOM)");
+        cw.NavigationCompleted += (_, _) => { Tempo("página: carregada"); pronto = true; Zoom(); Mandar("janela", new { max = WindowState == FormWindowState.Maximized, tam }); motor.Status(); motor.CaboStatus(); motor.PaginaPronta(); relogio.Start(); if (!micIniciado) { micIniciado = true; Task.Run(motor.MicInicio); } else motor.StatusMic();
             EnviarInfo();
+            Mandar("programas", new { abertos = vigia.Abertos }); Mandar("eqatalhos", new { falha = atalhosPreFalha.ToArray() }); AvisarAtalhos();
             if (escondido) { escondido = false; Hide(); Opacity = 1; }       // started by Windows: the page is up, now go to the tray
+            AjustarVisibilidade();                                          // hidden from the start (no VisibleChanged ever fires) = suspend now
             if (resultadoAtt != null)
             {
                 Mandar("aviso", resultadoAtt == "" ? (object)new { texto = $"FAH atualizado para a versão {Atualizador.VersaoTexto}." } : new { tipo = "erro", texto = "A atualização não deu certo: " + resultadoAtt + "." });
                 resultadoAtt = null;
             }
         };
-        cw.Navigate("https://fah.local/index.html");
+        cw.Navigate("https://fah.localhost/index.html");
     }
 
     void Mandar(string tipo, object dados)
     {
+        if (suspenso)
+        {
+            if (!Acordam.Contains(tipo) || nucleoWeb == null) { Reter(tipo, dados); return; }
+            retido.Remove(tipo);                       // goes now: an older copy must not land again when the window shows
+            try { nucleoWeb.Resume(); } catch (Exception e) { Base.Log("webview: não acordou: " + e.Message); }
+            dormir.Stop(); dormir.Start();
+        }
         try { web.CoreWebView2?.PostWebMessageAsJson(JsonSerializer.Serialize(new { tipo, dados })); }
         catch (Exception e) { Base.Log("ponte: " + e.Message); }
+    }
+
+    // 02/12 idle CPU: the page cost ~1.5 % of this PC hidden in the tray (two WebView2 processes, 10 level messages/s, animations). Hidden or
+    // minimised = page hidden + TrySuspend (WebView2 docs: IsVisible false first; it resumes by itself when visible again) and nothing is posted;
+    // what the page missed (last state of each kind, notices in order) goes in one go when the window is back. Level meters are not kept.
+    bool suspenso;
+    Microsoft.Web.WebView2.Core.CoreWebView2? nucleoWeb;
+    volatile bool oculta;
+    readonly Dictionary<string, object> retido = [];
+    readonly List<(string, object)> avisos = [];
+
+    bool EstaOculta => !Visible || WindowState == FormWindowState.Minimized;
+
+    // 04/12 hidden in the tray some messages need the page to act now, not when the window shows: a preset hotkey, a program with a
+    // preset opening or closing, the output switching (a preset locked to it). Wake it, post, give it time to send the new sound
+    // (ponte.js sends at once while hidden), then suspend again: the pattern TrySuspendAsync's docs give ("call Resume() and then
+    // TrySuspendAsync() periodically for an invisible WebView so that the invisible WebView can sync up with latest data").
+    static readonly HashSet<string> Acordam = ["atalho", "programas", "motor"];
+    readonly System.Windows.Forms.Timer dormir = new() { Interval = 3000 };
+
+    void Dormir()
+    {
+        dormir.Stop();
+        if (!suspenso || !oculta || nucleoWeb == null) return;
+        try { _ = nucleoWeb.TrySuspendAsync().ContinueWith(t => { if (t.IsFaulted) Base.Log("webview: não voltou a suspender: " + t.Exception?.GetBaseException().Message); }); }
+        catch (Exception e) { Base.Log("webview: não voltou a suspender: " + e.Message); }
+    }
+
+    void Reter(string tipo, object dados)
+    {
+        if (tipo is "niveis" or "micvoz" or "micauto" or "mixniv" or "espectro") return;
+        if (tipo == "aviso") { if (avisos.Count < 20) avisos.Add((tipo, dados)); return; }
+        retido[tipo] = dados;
+    }
+
+    Microsoft.Web.WebView2.Core.CoreWebView2Controller? ctrl;
+    void Controlador(bool visivel)
+    {
+        ctrl ??= typeof(WebView2).GetFields(System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)
+            .FirstOrDefault(f => f.FieldType == typeof(Microsoft.Web.WebView2.Core.CoreWebView2Controller))?.GetValue(web) as Microsoft.Web.WebView2.Core.CoreWebView2Controller;
+        if (ctrl != null) ctrl.IsVisible = visivel; else Base.Log("webview: controlador não achado");
+    }
+
+    void AjustarVisibilidade()
+    {
+        oculta = EstaOculta;
+        if (oculta) motor.SoltarAB();                 // a hidden window can not be holding the A/B button
+        relogio.Interval = oculta ? 1000 : 100;
+        PorEspectro();
+        if (!pronto || nucleoWeb == null) return;
+        try
+        {
+            if (oculta && !suspenso)
+            {
+                suspenso = true;
+                Controlador(false);                        // controller.IsVisible = false first: TrySuspend needs it (the WinForms control does not do it for a hidden form)
+                _ = nucleoWeb.TrySuspendAsync().ContinueWith(t => { if (t.IsFaulted) Base.Log("webview: não suspendeu: " + t.Exception?.GetBaseException().ToString().Replace((char)10, (char)32) + $" [disp={web.IsDisposed} handle={web.IsHandleCreated} vis={web.Visible}]"); else if (!t.Result) Base.Log("webview: o Windows não deixou suspender"); });
+            }
+            else if (!oculta && suspenso)
+            {
+                suspenso = false; dormir.Stop();
+                Controlador(true);
+                try { nucleoWeb.Resume(); } catch { }
+                foreach (var (t, d) in retido.ToList()) Mandar(t, d);
+                retido.Clear();
+                foreach (var (t, d) in avisos.ToList()) Mandar(t, d);
+                avisos.Clear();
+                Mandar("janela", new { max = WindowState == FormWindowState.Maximized, tam });
+            }
+        }
+        catch (Exception e) { Base.Log("webview: visibilidade: " + e.Message); }
+    }
+
+    protected override void OnVisibleChanged(EventArgs e) { base.OnVisibleChanged(e); AjustarVisibilidade(); }
+
+    // 02/12 Início bars: spectrum before/after the equalizer, only for the view on screen and only while the window shows.
+    // "som" / "mic" = around the equalizer (Início Som tab, Equalizador screens); "micetapas" = Início Microfone tab (06/12): voice leaving,
+    // dB taken by Cancelar ruído, dB added by Reforçar voz {f, n, r}
+    readonly System.Windows.Forms.Timer relogioEsp = new() { Interval = 30 };
+    readonly int[] espAntes = new int[Espectro.Bandas], espDepois = new int[Espectro.Bandas];
+    string espLado = "";
+    Espectro? esp;
+
+    void PorEspectro()
+    {
+        esp = EstaOculta || espLado == "" ? null : new Espectro { Auto = espLado == "som", Etapas = espLado == "micetapas" };   // EstaOculta: also right for a start in the tray
+        motor.Som.Medidor = espLado == "som" ? esp : null;
+        motor.Mic.Medidor = espLado is "mic" or "micetapas" ? esp : null;
+        relogioEsp.Enabled = esp != null;
+    }
+
+    void MandarEspectro()
+    {
+        if (!pronto || oculta || esp == null) return;
+        if (esp.Etapas) { if (esp.LerEtapas(espAntes, espDepois)) Mandar("espectro", new { f = espAntes, n = espDepois }); }
+        else if (esp.Ler(espAntes, espDepois)) Mandar("espectro", new { a = espAntes, d = espDepois });
     }
 
     void Recebeu(string json)
@@ -412,9 +662,12 @@ sealed class Janela : Form
             var r = JsonDocument.Parse(json).RootElement;
             switch (r.GetProperty("tipo").GetString())
             {
-                case "estado": { string chave = r.GetProperty("chave").GetString()!; var valor = r.GetProperty("valor"); motor.Receber(chave, valor); if (chave == "cfg") AplicarCfg(valor); break; }
+                case "estado": { string chave = r.GetProperty("chave").GetString()!; var valor = r.GetProperty("valor"); motor.Receber(chave, valor); if (chave == "cfg") AplicarCfg(valor); else if (chave == "eq2") EqExtras(valor); break; }
+                case "programas?": ListarProgramas(); break;
+                case "programa-procurar": ProcurarPrograma(); break;
+                case "icones?": Icones(r.TryGetProperty("arqs", out var ia) ? ia : default); break;
+                case "salvararquivo": SalvarArquivo(Txt(r, "nome"), Txt(r, "texto")); break;
                 case "backup": Backup(Txt(r, "acao")); break;
-                case "f3darquivo": EscolherAudio3D(); break;
                 case "atualizar": { string ac = Txt(r, "acao"); if (ac == "procurar") _ = Procurar(false); else if (ac == "instalar") Instalar(); break; }
                 case "ligar": Task.Run(motor.Ligar); break;
                 case "cabo71": { bool on = r.GetProperty("on").GetBoolean(); Task.Run(() => motor.Cabo71(on)); break; }
@@ -425,7 +678,11 @@ sealed class Janela : Form
                 case "micouvirsai": { bool on = r.GetProperty("on").GetBoolean(); Task.Run(() => motor.OuvirSaida(on)); break; }
                 case "micouvir": { bool on = r.GetProperty("on").GetBoolean(); Task.Run(() => motor.Ouvir(on)); break; }
                 case "micteste": motor.GravarTeste(); break;
+                case "mictocar": { string l = Txt(r, "lado"); motor.TocarTeste(l == "" ? null : l); break; }
+                case "micouvirvol": { double v = r.TryGetProperty("v", out var x) && x.ValueKind == JsonValueKind.Number ? x.GetDouble() : 1; motor.OuvirVolume(v); break; }
                 case "mic?": motor.StatusMic(); break;
+                case "chamadaslimpas?": motor.StatusChamadasLimpas(); break;
+                case "minhavoz": motor.Momentaneo(r.GetProperty("tipo").GetString()!, r.Clone()); break;   // Microfone module command (enroll voice)
                 case "clonar": { string x = Txt(r, "x"), ap = Txt(r, "ap"); bool on = r.GetProperty("on").GetBoolean(); Task.Run(() => motor.Clonar(x, ap, on)); break; }
                 case "clones?": motor.StatusClones(); motor.StatusCopiaVol(); motor.StatusBypass(); break;
                 case "bypass": { string lado = Txt(r, "lado"), id = Txt(r, "id"); bool on = r.GetProperty("on").GetBoolean(); Task.Run(() => motor.Bypass(lado, id, on)); break; }
@@ -434,23 +691,30 @@ sealed class Janela : Form
                     bool? cm = B("m"), cs = B("segue"); Task.Run(() => motor.VolumeCopia(ap, x, vol, cm, cs)); break; }
                 case "micinjetar": { string x = Txt(r, "x"); bool on = r.GetProperty("on").GetBoolean(); Task.Run(() => motor.Injetar(x, on)); break; }
                 case "comparar": motor.Som.Desviar = r.GetProperty("on").GetBoolean(); break;
+                case "ab": motor.AB(r); break;
+                case "espectro": espLado = Txt(r, "lado"); PorEspectro(); break;
                 case "arrastar": ReleaseCapture(); SendMessage(Handle, 0xA1, 2, 0); break;    // WM_NCLBUTTONDOWN, HTCAPTION
                 case "minimizar": WindowState = FormWindowState.Minimized; break;
                 case "maximizar": WindowState = WindowState == FormWindowState.Maximized ? FormWindowState.Normal : FormWindowState.Maximized; break;
                 case "tamanho": TrocarTamanho(r.TryGetProperty("tam", out var q) ? q.GetString() : null); break;
                 case "esconder": if (cfg.XBandeja) Hide(); else Sair(); break;
                 case "sair": Sair(); break;
+                case "redim": if (WindowState == FormWindowState.Normal) { ReleaseCapture(); SendMessage(Handle, 0xA1, r.GetProperty("ht").GetInt32(), 0); } break;   // WM_NCLBUTTONDOWN, HTTOP/HTTOPLEFT (top strip in the title bar, barra.js; the other edges are native, JanelaSemMoldura)
                 case "mixer": mesa.Mostrar(r.GetProperty("on").GetBoolean()); break;
                 case "mixvol": mesa.Volume(Txt(r, "id"), r.GetProperty("vol").GetInt32()); break;
                 case "mixmudo": mesa.Mudo(Txt(r, "id"), r.GetProperty("m").GetBoolean()); break;
-                case "mixapp": mesa.VolumePrograma(Txt(r, "lado"), Txt(r, "x"), r.TryGetProperty("vol", out var av) ? av.GetInt32() : null, r.TryGetProperty("m", out var am) ? am.GetBoolean() : null, r.TryGetProperty("s", out var asv) ? asv.GetBoolean() : null); break;
+                case "mixapp": mesa.VolumePrograma(Txt(r, "lado"), Txt(r, "x"), r.TryGetProperty("vol", out var av) ? av.GetInt32() : null, r.TryGetProperty("m", out var am) ? am.GetBoolean() : null); break;
+                case "mixfmt?": { string id = Txt(r, "id"); Task.Run(() => motor.FormatoLista(id)); break; }
+                case "mixfmt": { string id = Txt(r, "id"); int bits = r.GetProperty("bits").GetInt32(), taxa = r.GetProperty("taxa").GetInt32(); Task.Run(() => { motor.TrocarFormato(id, bits, taxa); mesa.FormatoMudou(id); }); break; }
                 case "mixfixar": mesa.Fixar(Txt(r, "lado"), Txt(r, "x"), Txt(r, "n"), r.TryGetProperty("id", out var fi) && fi.ValueKind == JsonValueKind.String ? fi.GetString() : null); break;
+                case "mixativar": { string id = Txt(r, "id"); bool desativar = r.GetProperty("desativar").GetBoolean(); mesa.Desativar(id, desativar); break; }
                 case "mixpadrao": { bool mic = Txt(r, "lado") == "mic"; string id = Txt(r, "id"); Task.Run(() => { motor.TrocarPadrao(mic, id); mesa.Fazer(() => { }); }); break; }
                 case "cabo?": Task.Run(motor.RefazerCabo); break;
                 case "cabo-instalar": Task.Run(motor.InstalarCabo); break;
                 case "cabo-mic-instalar": Task.Run(motor.InstalarCaboMic); break;
                 case "abrir": Abrir(Txt(r, "url")); break;
                 case "zero": if (Base.Dev) Base.PorZero(r.GetProperty("on").GetBoolean()); break;
+                case "cursor": PorCursor(r.GetProperty("x").GetDouble(), r.GetProperty("y").GetDouble()); break;
                 case "log": Base.Log("ui: " + r.GetProperty("texto").GetString()); break;
             }
         }
@@ -487,13 +751,11 @@ sealed class Janela : Form
         catch { return 100; }
     }
 
-    Size Px(Size css) { float e = DeviceDpi / 96f; return new Size((int)Math.Round(css.Width * e), (int)Math.Round(css.Height * e)); }
-
     /// <summary>Zoom so the 1280x720 layout fills the window (wider/taller window = more room, never less).</summary>
     void Zoom()
     {
         if (WindowState == FormWindowState.Minimized) return;
-        float e = DeviceDpi / 96f, l = (ClientSize.Width - Padding.Horizontal) / e, a = (ClientSize.Height - Padding.Vertical) / e;
+        var c = TamanhoVisivel; float e = DeviceDpi / 96f, l = c.Width / e, a = c.Height / e;
         if (l < 50 || a < 50) return;
         var z = Math.Clamp(Math.Min(l / BaseL, a / BaseA), .5, 3);
         if (Math.Abs(web.ZoomFactor - z) > .001) web.ZoomFactor = z;
@@ -504,10 +766,9 @@ sealed class Janela : Form
     {
         tam = novo != null && Tamanhos.ContainsKey(novo) ? novo : tam == "max" ? "min" : "max";
         var area = Screen.FromHandle(Handle).WorkingArea; var s = Px(Tamanhos[tam]);
-        if (s.Width + 2 * Borda > area.Width || s.Height + 2 * Borda > area.Height) { tam = "min"; s = Px(Tamanhos[tam]); }
+        if (s.Width > area.Width || s.Height > area.Height) { tam = "min"; s = Px(Tamanhos[tam]); }
         if (WindowState != FormWindowState.Normal) WindowState = FormWindowState.Normal;
-        ClientSize = new Size(s.Width + 2 * Borda, s.Height + 2 * Borda);
-        Location = new Point(area.Left + (area.Width - Width) / 2, area.Top + (area.Height - Height) / 2);
+        PorVisivel(new Rectangle(area.Left + (area.Width - s.Width) / 2, area.Top + (area.Height - s.Height) / 2, s.Width, s.Height));
         motor.Receber("tam", JsonSerializer.SerializeToElement(tam));
         Mandar("janela", new { max = false, tam });
     }
@@ -515,7 +776,7 @@ sealed class Janela : Form
     void Lembrar()
     {
         if (dpiMudando || WindowState != FormWindowState.Normal) return;
-        float e = DeviceDpi / 96f; css = new SizeF((ClientSize.Width - 2 * Borda) / e, (ClientSize.Height - 2 * Borda) / e);
+        var c = TamanhoVisivel; float e = DeviceDpi / 96f; css = new SizeF(c.Width / e, c.Height / e);
     }
 
     void AjustarDpi()
@@ -523,20 +784,23 @@ sealed class Janela : Form
         if (WindowState == FormWindowState.Normal && css.Width > 50)
         {
             var area = Screen.FromHandle(Handle).WorkingArea; float e = DeviceDpi / 96f;
-            int w = Math.Min((int)Math.Round(css.Width * e) + 2 * Borda, area.Width), h = Math.Min((int)Math.Round(css.Height * e) + 2 * Borda, area.Height);
-            var meio = new Point(Left + Width / 2, Top + Height / 2);
-            Bounds = new Rectangle(Math.Clamp(meio.X - w / 2, area.Left, area.Right - w), Math.Clamp(meio.Y - h / 2, area.Top, area.Bottom - h), w, h);
+            int w = Math.Min((int)Math.Round(css.Width * e), area.Width), h = Math.Min((int)Math.Round(css.Height * e), area.Height);
+            var v = Visivel; var meio = new Point(v.Left + v.Width / 2, v.Top + v.Height / 2);
+            PorVisivel(new Rectangle(Math.Clamp(meio.X - w / 2, area.Left, area.Right - w), Math.Clamp(meio.Y - h / 2, area.Top, area.Bottom - h), w, h));
         }
         dpiMudando = false; Lembrar();
         web.PerformLayout(); Zoom(); web.Invalidate();
         if (pronto) Mandar("janela", new { max = WindowState == FormWindowState.Maximized, tam });
     }
 
-    void Mostrar() { if (escondido) { escondido = false; Opacity = 1; } Show(); if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal; Activate(); }
+    // 25/11 also called when FAH.exe is opened again (second instance signals "FAH-mostrar", see Programa): comes out of the tray to the front
+    internal void Mostrar() { if (escondido) { escondido = false; Opacity = 1; } Show(); if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal; BringToFront(); Activate(); SetForegroundWindow(Handle); }
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
 
-    void Sair() { sair = true; barra?.Parar(); Close(); }
+    // 25/11 (como o FCC): a janela some na hora e o resto fecha por trás; antes ela ficava parada no meio da animação do X até o motor parar
+    void Sair() { sair = true; barra?.Parar(); Hide(); BeginInvoke(Close); }
 
-    // borderless: resize from the edge strip, snap/minimize animations kept by WS_THICKFRAME-less hit test
+    // borderless window + native resize borders outside the page: JanelaSemMoldura (NCCALCSIZE/NCHITTEST/GETMINMAXINFO)
     protected override void WndProc(ref Message m)
     {
         // logoff/shutdown/restart (02/11): Windows may kill FAH before the normal exit runs, so the defaults go back now
@@ -544,27 +808,6 @@ sealed class Janela : Form
         if (m.Msg == 0x16 && m.WParam != IntPtr.Zero) { try { motor.DevolverPadroes("Windows desligando"); } catch { } try { mesa.SoltarPisos(); } catch { } }
         if (m.Msg == 0x312) { Atalho((int)m.WParam); return; }                     // WM_HOTKEY
         base.WndProc(ref m);
-        if (m.Msg == 0x24) { MaxInfo(m.HWnd, m.LParam); return; }                    // WM_GETMINMAXINFO
-        if (m.Msg != 0x84 || WindowState == FormWindowState.Maximized) return;    // WM_NCHITTEST
-        var p = PointToClient(new Point((short)(m.LParam.ToInt64() & 0xFFFF), (short)((m.LParam.ToInt64() >> 16) & 0xFFFF)));
-        bool l = p.X < Borda, r = p.X >= ClientSize.Width - Borda, t = p.Y < Borda, b = p.Y >= ClientSize.Height - Borda;
-        int h = t && l ? 13 : t && r ? 14 : b && l ? 16 : b && r ? 17 : l ? 10 : r ? 11 : t ? 12 : b ? 15 : 0;
-        if (h != 0) m.Result = h;
-    }
-
-    // maximize = work area of the monitor the window is on now (MaximizedBounds was absolute coords of the monitor at click time,
-    // wrong on a secondary monitor); min track size follows the current scale
-    void MaxInfo(IntPtr h, IntPtr p)
-    {
-        var tela = Screen.FromHandle(h); Rectangle b = tela.Bounds, a = tela.WorkingArea; var min = Px(new Size(800, 450));
-        Marshal.WriteInt32(p, 8, a.Width); Marshal.WriteInt32(p, 12, a.Height);                    // ptMaxSize
-        Marshal.WriteInt32(p, 16, a.Left - b.Left); Marshal.WriteInt32(p, 20, a.Top - b.Top);      // ptMaxPosition (monitor-relative)
-        Marshal.WriteInt32(p, 24, min.Width); Marshal.WriteInt32(p, 28, min.Height);               // ptMinTrackSize
-    }
-
-    protected override CreateParams CreateParams
-    {
-        get { var c = base.CreateParams; c.Style |= 0x20000; return c; }             // WS_MINIMIZEBOX: taskbar click minimizes
     }
 
     /// <summary>Program icon for the Mixer: 48 px from the exe (generic exe icon when it has none), as PNG data URI.</summary>
@@ -608,6 +851,13 @@ sealed class Janela : Form
         return atalhos = r;
     }
 
+    // the page's CSS px (x, y) -> screen: x DPI scale x page zoom, from the WebView's top-left
+    void PorCursor(double x, double y)
+    {
+        double k = DeviceDpi / 96.0 * web.ZoomFactor; var p = web.PointToScreen(new Point((int)Math.Round(x * k), (int)Math.Round(y * k)));
+        SetCursorPos(p.X, p.Y);
+    }
+    [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] static extern bool ReleaseCapture();
     [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, int msg, int w, int l);
 
@@ -618,8 +868,9 @@ sealed class Janela : Form
             if (cfg.XBandeja) { e.Cancel = true; Hide(); return; }
             sair = true; barra?.Parar();
         }
+        Hide();                                                   // disappears at once; the shutdown below runs behind
         bandeja.Visible = false;
-        relogio.Stop();
+        relogio.Stop(); relogioEsp.Stop(); dormir.Stop(); vigia.Dispose();
         try { mesa.SoltarPisos(); } catch { }                    // originals held at the floor get their real volume back
         base.OnFormClosing(e);
     }

@@ -1,20 +1,39 @@
 // Mic chain tools (mono inside: left channel processed, both channels written). Each one bypasses itself when off.
-// Order: 5 mono > 10 low cut > [30 suppressor] > 35 gate > [40 EQ mic] > [50 voice] > 60 de-esser > 70 leveler > 80 auto volume > 95 limiter > 99 meter.
+// Order: 5 mono > 10 low cut > [30 suppressor] > 35 gate > [40 EQ mic] > [50 voice] > 60 de-esser > 70 leveler (AGC2) > 95 limiter (AGC2) > 99 meter.
 using FAH.Contrato;
 
 namespace FAH.Microfone;
 
-public abstract class Ferramenta(string id, int pos) : IEfeito
+public abstract class Ferramenta(string id, int pos) : IEfeitoEtapa
 {
     public string Id => id;
     public Lado Lado => Lado.Mic;
     public int Posicao => pos;
     protected int Taxa = 48000;
     public virtual void Preparar(int taxa) => Taxa = taxa;
+    /// <summary>Stage shown apart on the mic Início bars ("ruido" / "reforco") and current output lag; none by default.</summary>
+    public virtual string? Etapa => null;
+    public virtual int AtrasoQuadros => 0;
     public abstract void Processar(Span<float> lr, int q);
     protected float Coef(double ms) => (float)Math.Exp(-1.0 / (Math.Max(0.01, ms) * 0.001 * Taxa));
     protected static float Db(float x) => 20 * MathF.Log10(x + 1e-12f);
     protected static float Lin(float db) => MathF.Pow(10, db / 20);
+}
+
+/// <summary>Mic mute inside the chain (key "micmudo", hotkey): first in line, 10 ms fade, nothing reaches the cable while on.
+/// Segurado = "Segurar para mudo" key held (key "micsegura"); ORed with Ligado so the two never fight.</summary>
+public sealed class Mudo() : Ferramenta("mudo", 1)
+{
+    public volatile bool Ligado, Segurado;
+    public bool Ativo => Ligado || Segurado;
+    float g = 1;
+    public override void Processar(Span<float> lr, int q)
+    {
+        float alvo = Ativo ? 0 : 1;
+        if (g == alvo) { if (alvo == 0) lr[..(2 * q)].Clear(); return; }
+        float p = 1f / (0.01f * Taxa);
+        for (int i = 0; i < q; i++) { g += Math.Clamp(alvo - g, -p, p); lr[2 * i] *= g; lr[2 * i + 1] *= g; }
+    }
 }
 
 /// <summary>Stereo mic -> mono. A dead side (some USB mics send one real channel) is dropped instead of halving the voice.</summary>
@@ -64,6 +83,7 @@ public sealed class Corte() : Ferramenta("corte", 10)
 /// <summary>Noise gate ("Abafar quando você para de falar"): below the threshold for longer than "soltar", the mic drops 30 dB.</summary>
 public sealed class Portao() : Ferramenta("gate", 35)
 {
+    public override string? Etapa => "ruido";
     public volatile bool Ligado;
     /// <summary>0..1 (UI "Limite"): threshold -70..-30 dBFS.</summary>
     public volatile float Limite = 0.35f;
@@ -112,86 +132,17 @@ public sealed class DeEsser() : Ferramenta("sss", 60)
     }
 }
 
-/// <summary>"Nivelar a voz": RMS compressor, more amount = lower threshold and higher ratio, with make-up.</summary>
-public sealed class Nivelador() : Ferramenta("nivel", 70)
-{
-    public volatile float Forca = 0.5f; // 0..1
-    float env, g = 1;
-    public override void Processar(Span<float> lr, int q)
-    {
-        float f = Forca;
-        if (f <= 0.005f && Math.Abs(g - 1) < 1e-3f) return;
-        float thr = -18 - 14 * f, ratio = 1 + 4 * f, makeup = Lin(-thr * (1 - 1 / ratio) * 0.45f * (f > 0.005f ? 1 : 0)), ca = Coef(10), cr = Coef(180);
-        for (int i = 0; i < q; i++)
-        {
-            float x = lr[2 * i], p = x * x;
-            env = p > env ? p + (env - p) * ca : p + (env - p) * cr;
-            float db = 10 * MathF.Log10(env + 1e-12f), red = f <= 0.005f || db <= thr ? 0 : (db - thr) * (1 - 1 / ratio);
-            float alvo = Lin(-red) * makeup;
-            g += (alvo - g) * 0.01f;
-            lr[2 * i] = lr[2 * i + 1] = x * g;
-        }
-    }
-}
-
-/// <summary>"Ajustar volume sozinho": while you speak, slowly brings the voice level (RMS ~0.4 s) to the target. -12..+18 dB, 3 dB/s.</summary>
-public sealed class AutoVolume() : Ferramenta("agc", 80)
-{
-    public volatile bool Ligado;
-    /// <summary>Target, dBFS RMS (UI "Volume alvo": -60 + 0.6 * %).</summary>
-    public volatile float AlvoDb = -18;
-    public float GanhoDb { get; private set; }
-    float env, rap, g = 1, piso = -60;
-    public override void Processar(Span<float> lr, int q)
-    {
-        if (!Ligado && Math.Abs(GanhoDb) < 0.05f) { GanhoDb = 0; g = 1; return; }
-        float c = Coef(400), cr = Coef(30), alvo = Math.Clamp(AlvoDb, -36, -9), passo = 3f * q / Taxa;
-        for (int i = 0; i < q; i++) { float x = lr[2 * i]; env = x * x + (env - x * x) * c; rap = x * x + (rap - x * x) * cr; }
-        float nivel = 10 * MathF.Log10(env + 1e-12f), agora = 10 * MathF.Log10(rap + 1e-12f);   // levels coming in (before this gain)
-        // background level (fast level): follows drops at once, rises 1 dB/s (speech never counts as background)
-        piso = agora < piso ? agora : piso + 1f * q / Taxa;
-        bool fala = agora > -50 && agora > piso + 12;
-        // only adapts while you speak; never lifts the background above -55 dBFS
-        float quer = !Ligado ? 0 : fala ? Math.Clamp(alvo - nivel, -12, 18) : GanhoDb;
-        quer = Math.Min(quer, Math.Max(0, -55 - piso));
-        GanhoDb += Math.Clamp(quer - GanhoDb, -passo, passo);
-        float g1 = Lin(GanhoDb), d = (g1 - g) / q;
-        for (int i = 0; i < q; i++) { g += d; lr[2 * i] = lr[2 * i + 1] = lr[2 * i] * g; }
-        g = g1;
-    }
-}
-
-/// <summary>Safety peak limiter, -1 dBFS, 2 ms look-ahead (the voice never clips into the call).</summary>
-public sealed class LimitadorMic() : Ferramenta("limitmic", 95)
-{
-    /// <summary>Ceiling, dBFS (mic EQ screen LIMIT on = its "Teto"; off = -1).</summary>
-    public volatile float TetoDb = -1;
-    const int Ante = 96;
-    readonly float[] atr = new float[Ante];
-    int p; float g = 1;
-    public override void Processar(Span<float> lr, int q)
-    {
-        float teto = Lin(Math.Clamp(TetoDb, -24, -0.1f)), solta = 1 - Coef(80);
-        for (int i = 0; i < q; i++)
-        {
-            float x = lr[2 * i], a = Math.Abs(x), y = atr[p];
-            atr[p] = x; p = (p + 1) % Ante;
-            float alvo = a > teto ? teto / a : 1;
-            if (alvo < g) g = alvo; else g += (1 - g) * solta;
-            float o = y * g;
-            lr[2 * i] = lr[2 * i + 1] = Math.Clamp(o, -teto, teto);
-        }
-    }
-}
-
 /// <summary>Last: voice level for the UI meter (RMS 50 ms, dBFS) and peak.</summary>
 public sealed class Medidor() : Ferramenta("medidor", 99)
 {
     float env;
     public float RmsDb => 10 * MathF.Log10(env + 1e-12f);
     public float Pico;
+    /// <summary>Environment.TickCount64 of the last block (the host skips the chain after 6 s of digital silence: stale = nobody speaking).</summary>
+    public long Tique;
     public override void Processar(Span<float> lr, int q)
     {
+        Tique = Environment.TickCount64;
         float c = Coef(50), pk = Pico;
         for (int i = 0; i < q; i++) { float x = lr[2 * i]; env = x * x + (env - x * x) * c; if (Math.Abs(x) > pk) pk = Math.Abs(x); }
         Pico = pk;

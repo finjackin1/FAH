@@ -61,12 +61,28 @@ public sealed class Vad : IDisposable
 
     public void Zerar() { Array.Clear(estA); Array.Clear(estB); Array.Clear(janela); par = false; n = 0; fase = 0; Prob = 0; f1.Zerar(); f2.Zerar(); }
 
+    // 04/12 the 16 kHz stream for the worker-thread models (cough/sneeze, speaker): single writer (audio thread), readers copy
+    // the last N samples and re-check the write count (a lap during the copy = discard). 2 s ring.
+    public const int TamAnel = 1 << 15;
+    readonly float[] anel = new float[TamAnel];
+    long escritos;
+    /// <summary>16 kHz samples written since start (read with Volatile).</summary>
+    public long Escritos => Volatile.Read(ref escritos);
+    /// <summary>Copies the n samples that end at sample index 'ate' (exclusive). False = overwritten meanwhile / not there yet.</summary>
+    public bool Copiar(float[] dest, int n, long ate)
+    {
+        if (n > TamAnel - 4096 || ate < n || ate > Escritos) return false;
+        for (int i = 0; i < n; i++) dest[i] = anel[(int)((ate - n + i) & (TamAnel - 1))];
+        return Escritos - (ate - n) <= TamAnel;
+    }
+
     /// <summary>One 48 kHz sample in. Returns true when a chunk just ran (Prob updated).</summary>
     public bool Empurrar(float x)
     {
         float y = f2.Passo(f1.Passo(x));
         if (++fase < Fator) return false;
         fase = 0;
+        anel[(int)(escritos & (TamAnel - 1))] = y; Volatile.Write(ref escritos, escritos + 1);
         janela[Contexto + n++] = y;
         if (n < Pedaco) return false;
         n = 0;

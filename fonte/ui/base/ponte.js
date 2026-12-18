@@ -3,15 +3,18 @@
 // State keys in VIGIA are sent to the engine whenever they change. Engine messages -> App.estado.<tipo> + event 'fah:<tipo>'.
 (() => {
   const wv = window.chrome && chrome.webview;
-  const VIGIA = ['eq2', 'efeitos', 'ligado', 's71', 'ordem', 'eqmic', 'ruido', 'voz', 'vm', 'cfg'].concat(window.FAH_DEV ? ['dev', 'f3d'] : []);   // dev mode only: 'dev' = Dev screen knobs, 'f3d' = Som 3D screen
+  const VIGIA = ['eq2', 'ligado', 's71', 'ordem', 'eqmic', 'ruido', 'voz', 'vm', 'ducking', 'micperfil', 'micmudo', 'cfg', 'mundo', 'aqbusca', 'aqmodo'].concat(window.FAH_DEV ? ['dev'] : []);   // dev mode only: 'dev' = Dev screen knobs
   if (window.FAH_SALVO) Object.assign(App.estado, window.FAH_SALVO);
+  try { const rl = sessionStorage.getItem('FAH_RL'); if (rl) { sessionStorage.removeItem('FAH_RL'); const j = JSON.parse(rl); Object.keys(window.FAH_SALVO || {}).forEach((k) => { if (k in j) App.estado[k] = j[k]; }); } } catch (e) {}   // dev reload: keep the live state, not the start snapshot
   App.motor = { conectado: !!wv, enviar: (m) => wv && wv.postMessage(m) };
   if (!wv) return;                                  // plain browser (prototype tests): nothing else
   const ultimo = {}; let ultMicInst = null;
-  setInterval(() => VIGIA.forEach((k) => { const v = App.estado[k]; if (v === undefined) return;
-    const j = JSON.stringify(v); if (j !== ultimo[k]) { ultimo[k] = j; wv.postMessage({ tipo: 'estado', chave: k, valor: v }); } }), 40);
+  const manda = () => VIGIA.forEach((k) => { const v = App.estado[k]; if (v === undefined) return;
+    const j = JSON.stringify(v); if (j !== ultimo[k]) { ultimo[k] = j; wv.postMessage({ tipo: 'estado', chave: k, valor: v }); } });
+  setInterval(manda, 40);
   wv.addEventListener('message', (e) => { const { tipo, dados } = e.data || {}; if (!tipo) return;
     App.estado[tipo] = dados; dispatchEvent(new CustomEvent('fah:' + tipo, { detail: dados }));
+    if (document.hidden) manda();   // hidden in the tray the host wakes the page only briefly and the 40 ms timer is throttled: what this message changed goes now
     if (tipo === 'motor') aviso(dados);
     else if (tipo === 'mic') { aviso(dados && dados.semCabo ? {} : dados, 'mic', 88, 'micligar');   // missing 2nd cable = greyed mic switch, not an error
       const ie = dados && dados.instalaErro; if (ie && ie !== ultMicInst && App.toast) App.toast(ie, 8000); ultMicInst = ie || null; }   // mic cable install failed: once per new error

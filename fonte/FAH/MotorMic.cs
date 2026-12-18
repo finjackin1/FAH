@@ -47,22 +47,30 @@ sealed partial class Motor
             micCaiu = false;
             Desestacionar("mic");
             var som = Cabo?.Cabo ?? ConferirCabo().Cabo;
-            var ach = Cabos.DetectarMic(som);
+            var ach = DetectarMicLigando(som);
             micPodeLite = ach.PodeLite;
             if (ach.Cabo is not { } cb) { semCaboMic = true; return FalhaMic(SemSegundoCabo(som)); }
             semCaboMic = false;
             var reais = Aparelhos.Listar(false).Where(a => !a.Virtual).ToList();
             var ultimo = estado.TryGetValue("mic", out var um) && um.ValueKind == JsonValueKind.String ? um.GetString() : null;
             var mic = reais.FirstOrDefault(a => a.Padrao) ?? reais.FirstOrDefault(a => a.Nome == ultimo) ?? reais.FirstOrDefault();
-            if (mic == null) return FalhaMic("Nenhum microfone encontrado.");
+            if (mic == null)
+            {
+                micSemAparelho = true; ErroMic = null;
+                Log("nenhum microfone real: o microfone espera um aparelho aparecer");
+                StatusMic();
+                AvisoGuardado("Sem microfone. O FAH volta sozinho quando você conectar um.");
+                return false;
+            }
+            micSemAparelho = false;
             try
             {
                 var d = new Destino(cb.Tocar.Nome); d.AoPerder = x => PerdeuCaboMic(d, x); d.Abrir(); destMic = d;
                 var f = new Fluxo(mic.Nome, Mic); f.AoPerder = x => PerdeuMic(f, x); f.DefinirDestinos([d]); f.Escutas = [.. f.Escutas, MedirVoz]; f.Abrir(mic); fluxoMic = f; caboMic = cb;
-                guardaMic.Trocar(cb.Captar.Id, mic.Id);
+                guardaMic.Trocar(cb.Captar.Id, mic.Id);   // 29/11 user: exit always gives the real mic back, never leaves the cable as default mic
                 if (encerrando) guardaMic.Devolver();       // exit's restore ran while we were switching: undo ours
                 LancarGuardiao();
-                lock (tEstado) { estado["mic"] = JsonSerializer.SerializeToElement(mic.Nome); estado[ChaveMic] = JsonSerializer.SerializeToElement(true); Base.GravarEstado(estado); }
+                lock (tEstado) { Lembrar("mic", mic.Nome); estado[ChaveMic] = JsonSerializer.SerializeToElement(true); Base.GravarEstado(estado); }
             }
             catch (Exception e)
             {
@@ -71,7 +79,7 @@ sealed partial class Motor
                 Log("o microfone não ligou: " + e);
                 return FalhaMic(ErroAudio.Amigo(e, true) ?? "O microfone não ligou. Os detalhes ficaram no relatório do FAH.");
             }
-            Log($"microfone ligado: {mic.Nome} ({fluxoMic?.Canais} canais) -> {cb.Tocar.Nome}; programas gravam {cb.Captar.Nome}");
+            Log($"microfone ligado: {mic.Nome} ({fluxoMic?.Canais} canais, {fluxoMic?.TaxaAparelho} Hz) -> {cb.Tocar.Nome}; programas gravam {cb.Captar.Nome}");
             SincronizarInjecoes();
         }
         StatusMic();
@@ -82,7 +90,7 @@ sealed partial class Motor
     {
         lock (trava)
         {
-            micCaiu = false; var c = fluxoMic != null ? caboMic : null;
+            micCaiu = false; micSemAparelho = false; var c = fluxoMic != null ? caboMic : null;
             FecharMic(); guardaMic.Devolver(); Estacionar("mic", c);
             lock (tEstado) { estado[ChaveMic] = JsonSerializer.SerializeToElement(false); Base.GravarEstado(estado); }
         }
@@ -124,11 +132,12 @@ sealed partial class Motor
         null => "O microfone precisa de um cabo virtual só para ele, além do cabo do som do PC. Sem cabo nenhum, instale um para o som e outro para o microfone.",
     };
 
-    /// <summary>Real mic unplugged while running (capture thread callback: only queue). Notice + the normal retry, no auto-reconnect.</summary>
+    /// <summary>Real mic unplugged while running (capture thread callback: only queue). 17/12: automatic, see MotorAparelhos.cs
+    /// (previous mic, or wait for one; no banner).</summary>
     void PerdeuMic(Fluxo f, Exception? ex)
     {
         Log("microfone perdeu o aparelho " + f.NomeReal + ": " + (ex?.Message ?? "parou sozinho"));
-        Task.Run(() => { lock (trava) { if (fluxoMic != f) return; FecharMic(); guardaMic.Devolver(); FalhaMic("O microfone foi desconectado."); } });
+        Task.Run(() => { Thread.Sleep(500); lock (trava) { if (fluxoMic != f) return; MicPerdido(f.NomeReal); } });
     }
 
     /// <summary>Second cable (where the clean voice is played) lost while running.</summary>
@@ -141,7 +150,7 @@ sealed partial class Motor
     /// <summary>Mixer "Padrão do Windows" on the mic side while the mic path is on: FAH records another real mic (Windows stays on the cable).</summary>
     void TrocarMicReal(Aparelho a)
     {
-        lock (tEstado) { estado["mic"] = JsonSerializer.SerializeToElement(a.Nome); Base.GravarEstado(estado); }
+        lock (tEstado) { Lembrar("mic", a.Nome); Base.GravarEstado(estado); }
         guardaMic.NovoOriginal(a.Id);
         bool ouvia = leitorOuvir != null, ouviaSai = fluxoSai != null;
         lock (trava) FecharMic();
@@ -156,14 +165,14 @@ sealed partial class Motor
         lock (trava)
         {
             if (fluxoMic != null || encerrando) return;
-            var achM = Cabos.DetectarMic(Cabo?.Cabo); var cb = achM.Cabo; micPodeLite = achM.PodeLite;
+            var achM = DetectarMicLigando(Cabo?.Cabo); var cb = achM.Cabo; micPodeLite = achM.PodeLite;
             if (cb == null) { semCaboMic = true; FalhaMic(SemSegundoCabo(Cabo?.Cabo)); return; }
             semCaboMic = false;
             try
             {
                 var d = new Destino(cb.Tocar.Nome); d.AoPerder = x => PerdeuCaboMic(d, x); d.Abrir(); destMic = d;
                 var f = new Fluxo(a.Nome, Mic); f.AoPerder = x => PerdeuMic(f, x); f.DefinirDestinos([d]); f.Escutas = [.. f.Escutas, MedirVoz]; f.Abrir(a); fluxoMic = f; caboMic = cb;
-                guardaMic.Trocar(cb.Captar.Id, a.Id);
+                guardaMic.Trocar(cb.Captar.Id, a.Id);   // 29/11: same, real mic replaces the cable on exit
                 if (encerrando) guardaMic.Devolver();       // exit's restore ran while we were switching: undo ours
             }
             catch (Exception e)
@@ -180,7 +189,7 @@ sealed partial class Motor
     public void StatusMic() => Enviar("mic", new
     {
         ligado = MicLigado, erro = SemCaboMic ? instalaMicErro ?? ErroMic : ErroMic, semCabo = SemCaboMic, podeInstalar = PodeInstalarMic && !InstalandoCabo, instalaErro = SemCaboMic ? instalaMicErro : null, entrada = fluxoMic?.NomeReal, saida = caboMic?.Captar.Nome, ouvir = leitorOuvir != null, ouvirSai = fluxoSai != null, injeta = Injetados(),
-        uso = Math.Round(fluxoMic?.UsoPct ?? 0, 1),
+        uso = Math.Round(fluxoMic?.UsoPct ?? 0, 1), taxa = fluxoMic?.TaxaAparelho ?? 0, ouvirVol = VolumeOuvir(),
     });
 
     // ---- hearing yourself
@@ -212,6 +221,7 @@ sealed partial class Motor
                     else
                     {
                         var lt = d.NovoLeitor("ouvir-mic", 40);
+                        lt.Volume = VolumeOuvir();
                         escutaOuvir = lr => lt.Empurrar(lr);
                         f.Escutas = [.. f.Escutas, escutaOuvir];
                         leitorOuvir = lt; destOuvir = proprio ? d : null; donoOuvir = d;
@@ -270,39 +280,109 @@ sealed partial class Motor
         fluxoSai = null; leitorSai = null; donoSai = null; destSai = null;
     }
 
-    // ---- 5 s test: record the processed voice, then play it on the headphones
+    // ---- "Gravar e comparar": 8 s recorded at once before the chain (original) and after it (with effects); played back on the
+    // headphones, switching A/B at the same spot. UI: 'micteste' {fase: gravando|pronto|tocando, resta, lado, pos, dur, tem}.
+    const int SegTeste = 8;
     int testando;
+    float[]? gravCru, gravFx;
+    int gravN;
+    volatile string? tocarLado;          // "cru" | "fx" while playing
+    volatile int tocarGeracao;
 
     public void GravarTeste()
     {
         if (fluxoMic is not { } f || Interlocked.Exchange(ref testando, 1) == 1) return;
+        PararTocar();
         Task.Run(() =>
         {
             try
             {
-                const int Seg = 5;
-                var buf = new float[Fluxo.Taxa * Seg * 2]; int n = 0;
-                Action<ReadOnlySpan<float>> grava = lr => { int k = Math.Min(lr.Length, buf.Length - n); if (k > 0) { lr[..k].CopyTo(buf.AsSpan(n)); n += k; } };
-                f.Escutas = [.. f.Escutas, grava];
-                for (int s = Seg; s > 0; s--) { Enviar("micteste", new { fase = "gravando", resta = s }); Thread.Sleep(1000); }
-                f.Escutas = [.. f.Escutas.Where(x => x != grava)];
-                Enviar("micteste", new { fase = "tocando", resta = Seg });
-                (Destino d, bool proprio)? alvo; lock (trava) alvo = SaidaOuvir();
-                if (alvo is var (d, proprio))
-                {
-                    try
-                    {
-                        var lt = d.NovoLeitor("teste-mic", 60);
-                        try { for (int p = 0; p < n; p += 4800) { lt.Empurrar(buf.AsSpan(p, Math.Min(4800, n - p))); Thread.Sleep(50); } Thread.Sleep(300); }
-                        finally { d.Remover(lt); }
-                    }
-                    finally { if (proprio) d.Fechar(); }   // own output never left open (it held the headphones)
-                }
+                var cru = new float[Fluxo.Taxa * SegTeste * 2]; var fx = new float[cru.Length]; int nc = 0, nf = 0;
+                Action<ReadOnlySpan<float>> gc = lr => { int k = Math.Min(lr.Length, cru.Length - nc); if (k > 0) { lr[..k].CopyTo(cru.AsSpan(nc)); nc += k; } };
+                Action<ReadOnlySpan<float>> gf = lr => { int k = Math.Min(lr.Length, fx.Length - nf); if (k > 0) { lr[..k].CopyTo(fx.AsSpan(nf)); nf += k; } };
+                f.EscutasCru = [.. f.EscutasCru, gc]; f.Escutas = [.. f.Escutas, gf];
+                try { for (int s = SegTeste; s > 0; s--) { Enviar("micteste", new { fase = "gravando", resta = s }); Thread.Sleep(1000); } }
+                finally { f.EscutasCru = [.. f.EscutasCru.Where(x => x != gc)]; f.Escutas = [.. f.Escutas.Where(x => x != gf)]; }
+                // the chain delays the voice (AI ~40 ms): line "with effects" up on "original" so A/B switches land on the same word
+                int n = Math.Min(nc, nf), atraso = AtrasoEntre(cru, fx, n);
+                if (atraso > 0) { Array.Copy(fx, atraso * 2, fx, 0, n - atraso * 2); n -= atraso * 2; }
+                gravCru = cru; gravFx = fx; gravN = n;
+                Log($"mic gravar e comparar: {n / 2 / (double)Fluxo.Taxa:0.0} s, atraso dos efeitos {atraso * 1000.0 / Fluxo.Taxa:0} ms");
             }
             catch (Exception e) { Log("teste do mic: " + e.Message); }
-            finally { Interlocked.Exchange(ref testando, 0); Enviar("micteste", new { fase = "pronto" }); }
+            finally { Interlocked.Exchange(ref testando, 0); Enviar("micteste", new { fase = "pronto", tem = gravN > 0, dur = gravN / 2 / (double)Fluxo.Taxa }); }
         });
     }
+
+    /// <summary>Chain delay in frames (0..100 ms): best match of the 2 ms energy envelopes.</summary>
+    static int AtrasoEntre(float[] a, float[] b, int n)
+    {
+        const int Passo = 96; int m = n / 2 / Passo;
+        if (m < 50) return 0;
+        var ea = new double[m]; var eb = new double[m];
+        for (int i = 0; i < m; i++) for (int k = 0; k < Passo; k++) { int j = 2 * (i * Passo + k); ea[i] += Math.Abs(a[j]); eb[i] += Math.Abs(b[j]); }
+        int melhor = 0; double mv = double.MinValue;
+        for (int lag = 0; lag <= 50; lag++)
+        {
+            double s = 0, na = 0, nb = 0;
+            for (int i = 0; i + lag < m; i++) { s += ea[i] * eb[i + lag]; na += ea[i] * ea[i]; nb += eb[i + lag] * eb[i + lag]; }
+            double c = s / Math.Sqrt(na * nb + 1e-20);
+            if (c > mv) { mv = c; melhor = lag; }
+        }
+        return melhor * Passo;
+    }
+
+    /// <summary>lado = "cru" (original) | "fx" (with effects) | null (stop). Switching while playing keeps the position.</summary>
+    public void TocarTeste(string? lado)
+    {
+        if (lado is not ("cru" or "fx")) { PararTocar(); return; }
+        if (gravCru == null || gravN == 0) return;
+        if (tocarLado != null) { tocarLado = lado; return; }        // A/B: same spot, other recording
+        tocarLado = lado;
+        int ger = ++tocarGeracao;
+        Task.Run(() =>
+        {
+            int n = gravN; var cru = gravCru!; var fx = gravFx!;
+            try
+            {
+                (Destino d, bool proprio)? alvo; lock (trava) alvo = SaidaOuvir();
+                if (alvo is not var (d, proprio)) { Aviso("Sem saída de som para ouvir."); return; }
+                try
+                {
+                    var lt = d.NovoLeitor("teste-mic", 60);
+                    try
+                    {
+                        const int Pedaco = 4800;                            // 50 ms (stereo floats)
+                        var sw = System.Diagnostics.Stopwatch.StartNew(); int tique = 0;
+                        for (int p = 0; p < n && tocarGeracao == ger && tocarLado is { } l; p += Pedaco)
+                        {
+                            lt.Empurrar((l == "cru" ? cru : fx).AsSpan(p, Math.Min(Pedaco, n - p)));
+                            if (++tique % 4 == 0) Enviar("micteste", new { fase = "tocando", lado = l, pos = p / 2 / (double)Fluxo.Taxa, dur = n / 2 / (double)Fluxo.Taxa });
+                            int espera = (int)((p + Pedaco) / 2 * 1000L / Fluxo.Taxa - sw.ElapsedMilliseconds);   // paced on the clock, not on sleeps
+                            if (espera > 0) Thread.Sleep(espera);
+                        }
+                        Thread.Sleep(150);
+                    }
+                    finally { d.Remover(lt); }
+                }
+                finally { if (proprio) d.Fechar(); }                    // own output never left open (it held the headphones)
+            }
+            catch (Exception e) { Log("teste do mic (tocar): " + e.Message); }
+            finally { if (tocarGeracao == ger) { tocarLado = null; Enviar("micteste", new { fase = "pronto", tem = true, dur = n / 2 / (double)Fluxo.Taxa }); } }
+        });
+    }
+
+    void PararTocar() { tocarGeracao++; tocarLado = null; }
+
+    /// <summary>"Ouvir minha voz" volume, 0..1.5 (saved; applied live).</summary>
+    public void OuvirVolume(double v)
+    {
+        v = Math.Clamp(double.IsFinite(v) ? v : 1, 0, 1.5);
+        lock (tEstado) { estado["micouvirvol"] = JsonSerializer.SerializeToElement(v); Base.GravarEstado(estado); }
+        if (leitorOuvir is { } lt) lt.Volume = v;
+    }
+
+    double VolumeOuvir() { lock (tEstado) return estado.TryGetValue("micouvirvol", out var v) && v.ValueKind == JsonValueKind.Number ? Math.Clamp(v.GetDouble(), 0, 1.5) : 1; }
 
     // ---- program sound sent into the mic (Mixer: "Mandar para o microfone"). One process-loopback capture per process,
     // each on its own reader of the cable output (the Destino sums them with the voice). Programs restart = new PIDs: resynced every 1.5 s.

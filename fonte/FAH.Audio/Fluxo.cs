@@ -29,10 +29,43 @@ public sealed class Cadeia
 
     public IReadOnlyList<IEfeito> Efeitos => efeitos;
 
+    /// <summary>Analyzer tap around the equalizer ("eq" / "eqmic"); null = nobody looking.</summary>
+    public volatile Espectro? Medidor;
+
     public void Processar(Span<float> lr, int quadros)
     {
-        if (Desviar) return;
-        foreach (var e in efeitos) e.Processar(lr, quadros);
+        var t = Medidor;
+        if (Desviar) { t?.Antes(lr, quadros); t?.Depois(lr, quadros, 0); return; }   // compare: after = before
+        if (t is { Etapas: true }) { RodarEtapas(lr, quadros, t); return; }
+        foreach (var e in efeitos) Rodar(e, lr, quadros, t);
+    }
+
+    /// <summary>Mic Início bars: taps around each run of same-stage effects (IEfeitoEtapa) and at the end of the chain.</summary>
+    void RodarEtapas(Span<float> lr, int quadros, Espectro t)
+    {
+        string? atual = null; int vaga = -1, atraso = 0;
+        foreach (var e in efeitos)
+        {
+            var s = e as IEfeitoEtapa; string? g = s?.Etapa;
+            if (g != atual)
+            {
+                if (atual != null) t.EtapaFim(vaga, lr, quadros, atraso);
+                atual = g; atraso = 0;
+                if (g != null) vaga = t.EtapaInicio(g, lr, quadros);
+            }
+            e.Processar(lr, quadros);
+            if (g != null) atraso += s!.AtrasoQuadros;
+        }
+        if (atual != null) t.EtapaFim(vaga, lr, quadros, atraso);
+        t.Saida(lr, quadros);
+    }
+
+    static void Rodar(IEfeito e, Span<float> lr, int quadros, Espectro? t)
+    {
+        if (t == null || e.Id is not ("eq" or "eqmic")) { e.Processar(lr, quadros); return; }
+        t.Antes(lr, quadros);
+        e.Processar(lr, quadros);
+        t.Depois(lr, quadros, e is IEfeitoGanho g ? g.PreDb : 0);
     }
 
     /// <summary>7.1 cable: an effect that wants the 8 channels (Som 7.1) gets them; otherwise downmix + normal chain.</summary>
@@ -43,7 +76,8 @@ public sealed class Cadeia
         if (!Desviar && !Estereo) foreach (var e in a) if (e is IEfeitoMulticanal mc && mc.QuerMulticanal) { m = mc; break; }
         if (m == null) { Fluxo.Descer(src, lr, quadros, 8); Processar(lr, quadros); return; }
         m.ProcessarMulticanal(src, lr, quadros);
-        foreach (var e in a) if (e != m) e.Processar(lr, quadros);
+        var t = Medidor;
+        foreach (var e in a) if (e != m) Rodar(e, lr, quadros, t);
     }
 }
 
@@ -57,6 +91,8 @@ public sealed class Fluxo : IDisposable
     volatile Destino[] destinos = [];
     /// <summary>Extra listeners of the processed sound (mic: "Ouvir minha voz" reader on the headphones, 5 s test recording).</summary>
     public volatile Action<ReadOnlySpan<float>>[] Escutas = [];
+    /// <summary>Listeners of the raw input, before the chain (mic "Gravar e comparar": original side). Stereo blocks only.</summary>
+    public volatile Action<ReadOnlySpan<float>>[] EscutasCru = [];
     Anel anel = new(Taxa);
     int largura = 2;                    // channels kept in the ring: 8 = 7.1 cable (raw, for Som 7.1), else stereo
     readonly AutoResetEvent evento = new(false);
@@ -66,6 +102,8 @@ public sealed class Fluxo : IDisposable
     WdlResampler? rs;
     int canaisDev, taxaDev;
     public int Canais => canaisDev;
+    /// <summary>Real sample rate of the device (8000 / 16000 = Bluetooth call mode).</summary>
+    public int TaxaAparelho => taxaDev;
     float[] conv = new float[8192], rsOut = new float[8192];
     // measures
     public long Blocos, Erros;
@@ -173,9 +211,34 @@ public sealed class Fluxo : IDisposable
             evento.WaitOne(100);
             int q;
             var a = anel;
-            if (a.Canais == 8) while (vivo && (q = a.Ler(bruto)) > 0) ProcessarBloco8(bruto, buf, q, sw);
-            else while (vivo && (q = a.Ler(buf)) > 0) ProcessarBloco(buf, q, sw);
+            if (a.Canais == 8) while (vivo && (q = a.Ler(bruto)) > 0) { if (Parado(bruto, q * 8)) Silencio(buf, q); else ProcessarBloco8(bruto, buf, q, sw); }
+            else while (vivo && (q = a.Ler(buf)) > 0) { if (Parado(buf, q * 2)) Silencio(buf, q); else ProcessarBloco(buf, q, sw); }
         }
+    }
+
+    /// <summary>Digital silence for this long (longer than any effect tail: reverb, convolution, limiter release) = the chain is skipped
+    /// and zeros go out; the first sound brings it back in the same block. 0 = never skip. 02/12: idle CPU.</summary>
+    public int SilencioMs = 6000;
+    const float PisoSilencio = 1e-4f;   // -80 dBFS: inaudible even after an EQ boost, above nothing a cable adds on its own; held for SilencioMs before anything is skipped
+    long quietos;                        // consecutive silent frames
+
+    /// <summary>True when the input has been silent past the tail time: nothing to compute.</summary>
+    bool Parado(ReadOnlySpan<float> x, int n)
+    {
+        if (SilencioMs <= 0) return false;
+        for (int i = 0; i < n; i++) if (MathF.Abs(x[i]) > PisoSilencio) { quietos = 0; return false; }
+        quietos += n / Math.Max(1, anel.Canais);
+        return quietos > (long)SilencioMs * Taxa / 1000;
+    }
+
+    public long Pulados;                 // blocks skipped (silence), for the log / bench
+    void Silencio(float[] buf, int q)
+    {
+        Pulados++;
+        Array.Clear(buf, 0, q * 2);
+        foreach (var e in EscutasCru) e(buf.AsSpan(0, q * 2));
+        foreach (var d in destinos) d.Empurrar(buf.AsSpan(0, q * 2));
+        foreach (var e in Escutas) e(buf.AsSpan(0, q * 2));
     }
 
     /// <summary>7.1 block (8 channels in <paramref name="bruto"/>) -> stereo in <paramref name="buf"/> -> hand out.</summary>
@@ -191,6 +254,7 @@ public sealed class Fluxo : IDisposable
     public void ProcessarBloco(float[] buf, int q, System.Diagnostics.Stopwatch? sw = null)
     {
         sw ??= new(); sw.Restart();
+        foreach (var e in EscutasCru) e(buf.AsSpan(0, q * 2));
         try { Cadeia.Processar(buf.AsSpan(0, q * 2), q); }
         catch (Exception e) { Erros++; UltimoErro = e.ToString(); }
         Contar(buf, q, sw);

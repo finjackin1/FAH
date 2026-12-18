@@ -1,6 +1,6 @@
 # FAH
 
-Equalizador, efeitos, Som 7.1 para fone e tratamento de microfone para todo o som do Windows.
+Equalizador, Som 7.1 para fone e tratamento de microfone para todo o som do Windows.
 
 O FAH recebe o som dos programas por um cabo virtual, aplica os ajustes e entrega na sua saída real. O mesmo vale para o microfone: ele limpa a sua voz e entrega para o Discord, jogos e outros programas por um segundo cabo virtual.
 
@@ -8,9 +8,8 @@ O FAH recebe o som dos programas por um cabo virtual, aplica os ajustes e entreg
 
 - **Equalizador** gráfico e paramétrico, com tom e limitador.
 - **AutoEQ** com 8.850 correções para 6.033 modelos de fone, a partir do projeto [AutoEq](https://github.com/jaakkopasanen/AutoEq).
-- **Efeitos:** balanço, largura do estéreo, reverb e crossfeed.
 - **Som 7.1 para fone:** transforma os 8 canais que os jogos mandam em som posicionado, com medições de cabeça MIT KEMAR e SADIE II.
-- **Microfone:** limpeza de ruído com IA (DeepFilterNet3), detecção de voz (Silero VAD), equalizador e alteração de voz.
+- **Microfone:** cancelamento de ruído automático, só com liga/desliga: limpeza com IA (DPDFNet) que também tira o eco da sala, detecção de voz (Silero VAD), corte de tosse, espirro, pigarro e fungada que deixa a risada passar (rede própria, treinada para o FAH) e volume da voz acertado sozinho (AGC2 do WebRTC); equalizador e alteração de voz.
 - **Mixer:** volume por programa, cópia do som de um programa para outra saída, desvio direto para um aparelho e envio do som de um programa para o microfone.
 
 ## Como usar

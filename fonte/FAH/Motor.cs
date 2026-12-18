@@ -30,6 +30,7 @@ sealed partial class Motor : IHost, IDisposable
     public Motor()
     {
         PadraoWindows.Log = Log;
+        estado.Remove("micmudo");                   // the mic mute never survives a restart (FAH opens with the voice on)
         AtivarCabos();
         var erros = new List<string>();
         Modulos = Carregador.Carregar(Base.Modulos, erros);
@@ -38,7 +39,9 @@ sealed partial class Motor : IHost, IDisposable
         Som.Definir(Modulos.SelectMany(m => m.Efeitos).Where(e => e.Lado == Lado.Som));
         Ordenar();
         IniciarMic();
+        IniciarDucking();
         foreach (var (k, v) in estado) Entregar(k, v);
+        ConfigurarDucking();
         SincronizarClones();
         Task.Run(SincronizarBypass);                  // MTA: its device objects are used later from timer threads
         saude = new(_ => Saude(), null, 15000, 15000);
@@ -83,8 +86,58 @@ sealed partial class Motor : IHost, IDisposable
     {
         lock (tEstado) estado[chave] = valor.Clone();
         if (chave == "ordem") Ordenar(); else Entregar(chave, valor);
+        if (chave is "ducking" or "ligado") ConfigurarDucking();
         lock (tEstado) Base.GravarEstado(estado);
     }
+
+    // ---- "Abaixar o resto ao falar" (MotorDucking.cs). Speech signal = the mic module's "Falando" (read by reflection: no contract change).
+    Ducking? ducking;
+
+    void IniciarDucking()
+    {
+        Func<bool> fala = () => false;
+        var m = Modulos.FirstOrDefault(x => x.Id == "mic");
+        if (m?.GetType().GetProperty("Falando")?.GetMethod is { } g) fala = (Func<bool>)Delegate.CreateDelegate(typeof(Func<bool>), m, g);
+        else Log("ducking: o módulo do microfone não tem o sinal de fala");
+        ducking = new Ducking(Path.Combine(Base.Dados, "ducking.json"), () => MicLigado && fala(), Log);
+    }
+
+    /// <summary>UI key "ducking" {db: -6|-12|-20, fora: [program names]} + switch ligado.ducking.</summary>
+    void ConfigurarDucking()
+    {
+        if (ducking == null) return;
+        JsonElement l, d;
+        bool on; float db = -12; string[]? fora = null;
+        lock (tEstado)
+        {
+            on = estado.TryGetValue("ligado", out l) && l.ValueKind == JsonValueKind.Object && l.TryGetProperty("ducking", out var x) && x.ValueKind == JsonValueKind.True;
+            if (estado.TryGetValue("ducking", out d) && d.ValueKind == JsonValueKind.Object)
+            {
+                if (d.TryGetProperty("db", out var b) && b.ValueKind == JsonValueKind.Number) db = (float)b.GetDouble();
+                if (d.TryGetProperty("fora", out var f) && f.ValueKind == JsonValueKind.Array) fora = [.. f.EnumerateArray().Where(y => y.ValueKind == JsonValueKind.String).Select(y => y.GetString()!).Where(y => y != "")];
+            }
+        }
+        ducking.Configurar(on, db, fora);
+    }
+
+    /// <summary>EQ screen A/B hold (UI {lado: "som"|"mic", off: [ids]}; empty = released): modules bypass those items while it is held. Never saved.</summary>
+    public void AB(JsonElement v)
+    {
+        if (v.TryGetProperty("off", out var o) && o.ValueKind == JsonValueKind.Array && o.GetArrayLength() > 0) abVivo = true;
+        Entregar("ab", v);
+    }
+
+    volatile bool abVivo;
+    /// <summary>Releases both sides (window hidden while holding).</summary>
+    public void SoltarAB()
+    {
+        if (!abVivo) return;
+        abVivo = false;
+        foreach (var l in new[] { "som", "mic" }) Entregar("ab", JsonDocument.Parse($"{{\"lado\":\"{l}\",\"off\":[]}}").RootElement);
+    }
+
+    /// <summary>Delivers to the modules without saving (momentary input like the held mute key).</summary>
+    public void Momentaneo(string chave, JsonElement v) => Entregar(chave, v);
 
     void Entregar(string chave, JsonElement v)
     {
@@ -92,12 +145,12 @@ sealed partial class Motor : IHost, IDisposable
         foreach (var m in Modulos) { try { if (m.Receber(chave, v)) return; } catch (Exception e) { Log($"{m.Id} {chave}: {e.Message}"); } }
     }
 
-    /// <summary>User order of the Som modules (UI key "ordem", e.g. ["efeitos","eq"]). Som 7.1 always first (it needs the
+    /// <summary>User order of the Som modules (UI key "ordem", e.g. ["eq"]; ids of absent modules are ignored). Som 7.1 always first (it needs the
     /// 8 raw channels), limiter (95+) always last; inside a module its effects keep their own Posicao.</summary>
     void Ordenar()
     {
         List<string> ordem = estado.TryGetValue("ordem", out var o) && o.ValueKind == JsonValueKind.Array
-            ? [.. o.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!)] : ["eq", "efeitos"];
+            ? [.. o.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!)] : ["eq"];
         int Grupo(IModulo m, IEfeito e) { if (e.Posicao >= 90) return 99; if (m.Id == "som71") return 0; int i = ordem.IndexOf(m.Id); return i < 0 ? 50 : 1 + i; }
         Som.Ordenar(Modulos.SelectMany(m => m.Efeitos.Where(e => e.Lado == Lado.Som).Select(e => (e, g: Grupo(m, e))))
             .OrderBy(x => x.g).ThenBy(x => x.e.Posicao).Select(x => x.e));
@@ -183,16 +236,23 @@ sealed partial class Motor : IHost, IDisposable
             var pad = reais.FirstOrDefault(a => a.Padrao);
             var ultima = estado.TryGetValue("saida", out var us) && us.ValueKind == JsonValueKind.String ? us.GetString() : null;
             var saida = pad ?? reais.FirstOrDefault(a => a.Nome == ultima) ?? reais.FirstOrDefault();
-            if (saida == null) return Falha("Nenhuma saída de som real encontrada.");
+            if (saida == null)
+            {
+                somSemAparelho = true; Erro = null; Status();
+                Log("nenhuma saída de som real: o som espera um aparelho aparecer");
+                AvisoGuardado("Sem saída de som. O FAH volta sozinho quando você conectar uma.");
+                return false;
+            }
+            somSemAparelho = false;
             if (!religar && cb.Vac) Garantir71(cabo, captar);
             try
             {
                 var d = new Destino(saida.Nome); d.AoPerder = x => PerdeuSaida(d, x); d.Abrir(); destinos.Add(d);
                 if (!religar && d.CanaisReais > 2) Aviso("Essa saída tem mais de 2 canais: o som toca só na frente esquerda e direita.");
-                if (saida.Nome != ultima) lock (tEstado) { estado["saida"] = JsonSerializer.SerializeToElement(saida.Nome); Base.GravarEstado(estado); }
+                if (saida.Nome != ultima || Historico("saida").Count == 0) lock (tEstado) { Lembrar("saida", saida.Nome); Base.GravarEstado(estado); }
                 var f = new Fluxo(captar, Som, cb.Loopback); f.AoPerder = x => PerdeuCabo(f, x); f.DefinirDestinos(destinos); f.Abrir(); fluxo = f; caboLigado = cabo.Id;
                 PrenderChamadas(saida);
-                guarda.Trocar(cabo.Id, saida.Id);
+                guarda.Trocar(cabo.Id, FahLigou(cabo.Id) ? saida.Id : null);   // cable already the default before FAH = stays so on exit
                 if (encerrando) guarda.Devolver();          // exit's restore ran while we were switching: undo ours
                 LancarGuardiao();
             }
@@ -366,7 +426,7 @@ sealed partial class Motor : IHost, IDisposable
 
     public void Desligar()
     {
-        lock (trava) { caboCaiu = false; var c = fluxo != null ? Cabo?.Cabo : null; Fechar(); guarda.Devolver(); Status(); Estacionar("som", c); }
+        lock (trava) { caboCaiu = false; somSemAparelho = false; var c = fluxo != null ? Cabo?.Cabo : null; Fechar(); guarda.Devolver(); Status(); Estacionar("som", c); }
     }
 
     void Fechar()
@@ -411,17 +471,18 @@ sealed partial class Motor : IHost, IDisposable
     }
 
     /// <summary>Real output unplugged/invalidated while running (callback from NAudio's playback thread: only queue the work).
-    /// No auto-reconnect: path closed, Windows default given back, red banner whose click is the normal "ligar" retry.</summary>
+    /// 17/12: automatic, see MotorAparelhos.cs (previous device, or wait for one; no banner).</summary>
     void PerdeuSaida(Destino d, Exception? ex)
     {
         Log("saída perdeu o aparelho " + d.NomeReal + ": " + (ex?.Message ?? "parou sozinha"));
         Task.Run(() =>
         {
+            Thread.Sleep(500);                                    // let Windows finish updating its device list
             lock (trava)
             {
                 if (fluxo == null || !destinos.Contains(d)) return;
-                Fechar(); guarda.Devolver();
-                Falha("A saída de som foi desconectada. Clique para tentar de novo.");
+                Fechar();
+                SaidaPerdida(d.NomeReal);
             }
         });
     }
@@ -477,6 +538,8 @@ sealed partial class Motor : IHost, IDisposable
         PadraoWindows.Log = Base.Log;
         if (new PadraoWindows(Path.Combine(Base.Dados, "padrao-original.json")).Devolver()) Base.Log("guardião devolveu o padrão do Windows");
         if (new PadraoWindows(Path.Combine(Base.Dados, "padrao-mic-original.json"), false).Devolver()) Base.Log("guardião devolveu o microfone padrão do Windows");
+        if (!File.Exists(Path.Combine(Base.Dados, "padrao-original.json")) && !File.Exists(Path.Combine(Base.Dados, "padrao-mic-original.json")))
+            DesligarCabosOrfaos();
         SoltarChamadasOrfas();
     }
 
@@ -488,6 +551,7 @@ sealed partial class Motor : IHost, IDisposable
     public void DevolverPadroes(string motivo)
     {
         if (Interlocked.Exchange(ref devolvido, 1) == 1) return;
+        try { ducking?.Dispose(); } catch (Exception e) { Log("ducking: " + e.Message); }   // other programs' volumes back first
         PararVigiaPadrao();
         // wait (bounded) for a Tratar/Ligar already inside the lock to finish, so it can't put the cable back after the restore
         if (trava.TryEnter(500)) trava.Exit();
@@ -498,13 +562,12 @@ sealed partial class Motor : IHost, IDisposable
 
     public void Dispose()
     {
-        // if exit hangs (even inside the restore), end the process anyway (cables then stay on: harmless, next exit turns them off;
-        // the guardian process restores a guard that is still pending)
+        // if exit hangs (even inside the restore), end the process anyway (the guardian process restores a guard that is still
+        // pending and turns off the cables FAH turned on)
         new Thread(() => { Thread.Sleep(8000); Base.Log("saída travou: encerrando à força"); Process.GetCurrentProcess().Kill(); }) { IsBackground = true }.Start();
         DevolverPadroes("fechar");                              // 02/11: first, before any teardown that could hang
         saude.Dispose();
         PararChamadas();
-        var som = Cabo?.Cabo; var mic = caboMic;
         relInj?.Dispose(); relInj = null;
         lock (trava) { FecharMic(); guardaMic.Devolver(); }      // "micliga" stays: the mic comes back on next start
         Log("saída: microfone fechado");
@@ -513,8 +576,7 @@ sealed partial class Motor : IHost, IDisposable
         Desligar();
         Log("saída: som fechado");
         foreach (var m in Modulos) { try { m.Parar(); } catch { } }
-        mic ??= som == null ? null : Cabos.DetectarMic(som).Cabo;
-        DesativarCabos(som, mic);
+        DesativarCabos();
         Log("saída: pronto");
     }
 }
