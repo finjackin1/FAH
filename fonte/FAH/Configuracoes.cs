@@ -9,7 +9,7 @@ namespace FAH;
 /// <summary>The "cfg" object of the Settings screen; every missing field falls back to its default.</summary>
 sealed class Cfg
 {
-    public bool Inicio, Minimizado = true, XBandeja = true, IconeEstado = true, BackupDiario = true, AutoAtualizar = true;
+    public bool Inicio, InicioRapido, Minimizado = true, XBandeja = true, IconeEstado = true, BackupDiario = true, AutoAtualizar = true;
     public int BackupQtd = 7;
     public Dictionary<string, string> Atalhos = new(Configuracoes.AtalhosPadrao);
 
@@ -18,7 +18,7 @@ sealed class Cfg
         var c = new Cfg();
         if (e is not { ValueKind: JsonValueKind.Object } r) return c;
         bool B(string k, bool def) => r.TryGetProperty(k, out var v) ? v.ValueKind switch { JsonValueKind.True => true, JsonValueKind.False => false, _ => def } : def;
-        c.Inicio = B("inicio", false); c.Minimizado = B("minimizado", true); c.XBandeja = B("xBandeja", true);
+        c.Inicio = B("inicio", false); c.InicioRapido = B("inicioRapido", false); c.Minimizado = B("minimizado", true); c.XBandeja = B("xBandeja", true);
         c.IconeEstado = B("iconeEstado", true); c.BackupDiario = B("backupDiario", true); c.AutoAtualizar = B("autoAtualizar", true);
         if (r.TryGetProperty("backupQtd", out var q) && q.ValueKind == JsonValueKind.Number && q.TryGetInt32(out var n)) c.BackupQtd = Math.Clamp(n, 1, 365);
         bool v2 = B("atalhosV2", false);    // 04/12: no preset hotkeys; a config saved before keeps the old defaults only if the user re-picks them
@@ -73,6 +73,37 @@ static class Configuracoes
             else if (atual != null) { k.DeleteValue("FAH", false); Base.Log("inicio com o Windows: desligado"); }
         }
         catch (Exception e) { Base.Log("inicio com o Windows: " + e.Message); }
+    }
+
+    // ---- start faster: Explorer waits before it runs the Run-key programs after sign-in (Microsoft: Run key programs may be delayed, no promptness
+    // guaranteed). The community fix is HKCU\...\Explorer\Serialize with StartupDelayInMSec = 0 (no fixed wait) and WaitForIdleState = 0 (do not wait for
+    // an idle system). It is per user (no admin), unofficial, and it affects every startup program, so FAH writes it only while "Iniciar mais rápido"
+    // is on, remembers it did (HKCU\Software\FAH\InicioRapido) and removes only its own values when it is turned off.
+    // Sources: learn.microsoft.com/windows/win32/setupapi/run-and-runonce-registry-keys ; windowslatest.com/2026/11/13/ (Serialize values).
+    const string ChaveSerialize = @"Software\Microsoft\Windows\CurrentVersion\Explorer\Serialize", ChaveMarca = @"Software\FAH";
+
+    public static void AplicarInicioRapido(bool on)
+    {
+        try
+        {
+            if (!Atualizador.EhExeDeVerdade()) return;
+            using var marca = Registry.CurrentUser.CreateSubKey(ChaveMarca);
+            bool meu = marca.GetValue("InicioRapido") is 1;
+            if (on)
+            {
+                using var k = Registry.CurrentUser.CreateSubKey(ChaveSerialize);
+                if (k.GetValue("StartupDelayInMSec") is 0 && k.GetValue("WaitForIdleState") is 0) return;
+                k.SetValue("StartupDelayInMSec", 0, RegistryValueKind.DWord); k.SetValue("WaitForIdleState", 0, RegistryValueKind.DWord);
+                marca.SetValue("InicioRapido", 1, RegistryValueKind.DWord); Base.Log("iniciar mais rápido: ligado");
+            }
+            else if (meu)
+            {
+                using var k = Registry.CurrentUser.OpenSubKey(ChaveSerialize, true);
+                k?.DeleteValue("StartupDelayInMSec", false); k?.DeleteValue("WaitForIdleState", false);
+                marca.DeleteValue("InicioRapido", false); Base.Log("iniciar mais rápido: desligado");
+            }
+        }
+        catch (Exception e) { Base.Log("iniciar mais rápido: " + e.Message); }
     }
 
     // ---- hotkey strings

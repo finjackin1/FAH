@@ -2,7 +2,7 @@
 // nothing else knows about each other. (Later in C#: same idea, each module = 1 .dll.)
 const App = (() => {
   const lados = [], modulos = [], telas = {}, dock = [], detalhes = {}, estado = {};
-  let atual = null;
+  let atual = null, ultima = null;
   const $ = (s, r = document) => r.querySelector(s);
 
   const App = {
@@ -22,8 +22,11 @@ const App = (() => {
     // dock item: { id, icone | html(), dica, tela | acao, ordem, classe()?, dicaViva()?, aceso()? } (aceso: lit icon for overlays opened by acao; cobre()?: overlay really on top, when aceso also means running in the background) (html/classe/dicaViva: toggles like "7.1")
     dock(def) { dock.push(def); dock.sort((a, b) => (a.ordem ?? 50) - (b.ordem ?? 50)); },
 
+    // draws the screen on view again from the current state (Ctrl+Z / Ctrl+Y put the values back; no flight from a card)
+    redesenhar() { if (ultima) { const p = { ...ultima.params }; delete p.origem; App.ir(ultima.id, p); } },
     ir(id, params = {}) {
       const t = telas[id]; if (!t) return;
+      ultima = { id, params };
       if (atual && atual !== t) { atual.el.classList.add('fora'); atual.aoSair?.(id); }
       if (!t.el) { t.el = document.createElement('section'); t.el.className = 'tela fora ' + (t.classe || ''); $('#palco').append(t.el); }
       t.montar(t.el, params);

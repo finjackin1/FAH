@@ -354,6 +354,7 @@ sealed class Janela : JanelaSemMoldura
     {
         cfg = Cfg.De(valor);
         Configuracoes.AplicarInicio(cfg.Inicio);
+        Configuracoes.AplicarInicioRapido(cfg.Inicio && cfg.InicioRapido);
         RegistrarAtalhos();
         AtualizarBandeja();
         if (pronto) EnviarInfo();

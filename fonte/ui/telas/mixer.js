@@ -153,6 +153,11 @@
   .ms-pop .desat{width:100%;margin-top:6px;color:var(--perigo);box-shadow:inset 0 1px 0 var(--linha);border-radius:0 0 8px 8px}.ms-pop .des-av{margin-top:4px;border-top:1px solid var(--linha)}
   .ms-pop .off-lin{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:36px;padding:0 6px;font-size:13px}.ms-pop .off-lin>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ms-pop .off-ativa{flex:none;height:28px;color:var(--ac)}
   .t-mesa .offbt{margin-left:auto;flex:none;height:26px;padding:0 10px;border:0;border-radius:13px;background:var(--controle);color:var(--fg2);font:12px var(--fonte);letter-spacing:0;font-weight:500;cursor:pointer;transition:background .15s,color .15s}.t-mesa .offbt:hover{background:var(--bg2-hover);color:var(--fg)}.t-mesa .eng{cursor:pointer}
+  /* 18/12 mic listening: ONE button in the mic side title + a 3-choice menu (the same popup look as formats) */
+  .t-mesa .ouvbt{margin-left:auto;flex:none;height:26px;padding:0 10px 0 8px;border:0;border-radius:13px;background:var(--controle);color:var(--fg2);font:12px var(--fonte);letter-spacing:0;font-weight:500;cursor:pointer;display:flex;align-items:center;gap:6px;transition:background .15s,color .15s}
+  .t-mesa .ouvbt svg{width:15px;height:15px;flex:none}.t-mesa .ouvbt:hover{background:var(--bg2-hover);color:var(--fg)}.t-mesa .ouvbt.on{background:var(--ac);color:#000}.t-mesa .ouvbt.apagada{opacity:.45}
+  .t-mesa .ouvbt+.offbt{margin-left:8px}
+  .ms-pop.ouvir{width:300px}.ms-pop.ouvir .fmt{height:auto;flex-direction:column;align-items:flex-start;gap:2px;padding:8px 10px;text-align:left}.ms-pop.ouvir .fmt small{font-size:12px;line-height:1.3}
   .ms-pop.mini:has(.ap.cpv){width:268px}.ms-pop.mini .ap.cpv{grid-template-columns:1fr 34px 28px 28px 28px}
   .ms-pop .lembra.bt{height:28px;width:28px;margin:0;border:0;border-radius:8px;padding:0;background:none;color:var(--fg3);display:grid;place-items:center}
   .ms-pop .lembra.bt svg{width:16px;height:16px;opacity:1;transform:none}.ms-pop .lembra.bt:hover{background:var(--bg2-hover);color:var(--fg)}
@@ -192,6 +197,15 @@
   const desligados = (g) => (S.off || []).filter((o) => o.lado === g);
   const offBt = (g) => (desligados(g).length ? `<button class="offbt" data-off="${g}" data-dica="Aparelhos desativados|Desativados no Windows: clique para ativar de volta">${desligados(g).length} desativado${desligados(g).length > 1 ? 's' : ''}</button>` : '');
   const OFFLISTA = (g) => `<h5>Aparelhos desativados<small>Estão desligados no Windows e não aparecem no mixer</small></h5>${desligados(g).map((o) => `<div class="off-lin"><span title="${esc(o.n)}">${esc(o.n)}</span><button class="fmt off-ativa" data-ativa="${esc(o.id)}">Ativar</button></div>`).join('')}`;
+  // 18/12 (user): hearing something other than the normal sound = ONE "Ouvir" button per side title + a small menu (was buttons in the title bar).
+  // Som: Desligado | Sem o FAH (original PC sound, stays until turned off). Mic: Desligado | Minha voz | O que sai no microfone (never both at once).
+  const OUV = { som: [['nada', 'Desligado', 'Você ouve o som já tratado pelo FAH'], ['sem', 'Sem o FAH', 'Você ouve o som original do PC, sem equalizador nem efeitos']],
+    mic: [['nada', 'Desligado', 'Não ouvir nada no fone'], ['voz', 'Minha voz', 'Você ouve a voz como os outros vão ouvir'], ['sai', 'O que sai no microfone', 'Sua voz e os programas mandados para o microfone']] };
+  const ouvModo = (g) => { if (g === 'som') return App.comparar?.ativo() ? 'sem' : 'nada'; const m = App.estado.mic || {}; return m.ouvirSai ? 'sai' : m.ouvir ? 'voz' : 'nada'; };
+  const ouvMotivo = (g) => { if (g === 'som') return App.comparar?.motivo() || ''; const m = App.estado.mic || {}; return m.ligado && !m.semCabo ? '' : m.erro || (m.semCabo ? 'Falta um cabo virtual para o microfone' : 'Ligue o microfone na tela Início para ouvir'); };
+  const ouvBt = (g) => { const k = ouvModo(g), sem = ouvMotivo(g), nome = OUV[g].find((o) => o[0] === k)[1];
+    return `<button class="ouvbt ${k !== 'nada' ? 'on' : ''} ${sem && k === 'nada' ? 'apagada' : ''}" data-ouv="${g}" aria-haspopup="true" data-dica="Ouvir no fone|${sem && k === 'nada' ? esc(sem) : g === 'som' ? 'Escolha ouvir o som original do PC, sem o FAH, para comparar.' : 'Escolha o que ouvir: sua voz ou tudo o que sai no microfone.|Use fone para não dar microfonia'}">${UI.ico('fone')}<span>${k === 'nada' ? 'Ouvir' : esc(nome)}</span></button>`; };
+  const OUVPOP = (g) => `<h5>Ouvir no fone<small>${g === 'som' ? 'Para comparar com o som original' : 'Use fone para não dar microfonia'}</small></h5><div class="fmts" role="radiogroup">${OUV[g].map(([k, n, d]) => `<button class="fmt ${k === ouvModo(g) ? 'on' : ''}" role="radio" aria-checked="${k === ouvModo(g)}" data-ouvm="${g}|${k}">${n}<small>${d}</small></button>`).join('')}</div>`;
   chave();
 
   // 30/10 copies (Alt+drag): a program that keeps playing where it is and ALSO plays on this device (engine clones) or, on the mic
@@ -289,7 +303,7 @@
       // quieto = rebuild while open (device list changed): no entrance animations, banner already down
       const monta = (quieto) => { const x = {}; el.querySelectorAll('.outros').forEach((o) => (x[o.dataset.g] = o.scrollLeft)); el.classList.toggle('quieto', !!quieto);
         el.innerHTML = `<div class="mesa">${App.lados().map((l) => { const L = S[l.id], pd = L.find((d) => d.p);
-          return `<div class="lado ${pd ? 'com-band' : ''}" data-g="${l.id}" style="--ac:var(--${l.id})"><h3>${UI.icone(l.icone, 30, `var(--${l.id}-ic)`)}${l.nome}${offBt(l.id)}</h3>${L.length
+          return `<div class="lado ${pd ? 'com-band' : ''}" data-g="${l.id}" style="--ac:var(--${l.id})"><h3>${UI.icone(l.icone, 30, `var(--${l.id}-ic)`)}${l.nome}${ouvBt(l.id)}${offBt(l.id)}</h3>${L.length
             ? `<div class="outros" data-g="${l.id}">${L.filter((d) => d !== pd).map((d, i) => tira(d, l.id, i)).join('')}</div>${pd ? banda(pd, l.id, quieto) : ''}`
             : `<div class="sem">${real && !E.mixer ? 'Lendo aparelhos…' : 'Nenhum aparelho ligado'}</div>`}</div>`; }).join('')}</div>
         <div class="agoras">${['som', 'mic'].map((g) => `<div class="agora" data-g="${g}"><h4></h4><div class="fila">${conteudo(g)}</div><p class="nota"></p></div>`).join('')}</div><div class="ms-pop"></div>`;
@@ -304,7 +318,7 @@
       el._ok = 1; el._sig = estrutura(); monta();
       const pop = () => el.querySelector('.ms-pop'), fila = (g) => el.querySelector(`.agora[data-g="${g}"] .fila`);
       const fechaPop = () => { pop().classList.remove('ab'); pop()._k = null; };
-      const abrePop = (k, html, alvo, cima, mini) => { const p = pop(), r = alvo.getBoundingClientRect(); p.innerHTML = html; p._k = k; p.classList.toggle('mini', !!mini); p.classList.remove('formato');p._alvo = alvo; p.style.setProperty('--ac', getComputedStyle(alvo).getPropertyValue('--ac'));
+      const abrePop = (k, html, alvo, cima, mini) => { const p = pop(), r = alvo.getBoundingClientRect(); p.innerHTML = html; p._k = k; p.classList.toggle('mini', !!mini); p.classList.remove('formato', 'ouvir'); p._alvo = alvo; p.style.setProperty('--ac', getComputedStyle(alvo).getPropertyValue('--ac'));
         p.classList.add('ab'); const ph = p.offsetHeight, pw = p.offsetWidth;
         p.style.left = Math.max(16, Math.min(cima ? r.left + r.width / 2 - pw / 2 : r.right + 8, innerWidth - pw - 16)) + 'px';
         p.style.top = (cima ? Math.max(48, r.top - ph - 8) : Math.min(r.top, innerHeight - ph - 16)) + 'px'; };
@@ -348,6 +362,16 @@
         const onde = d ? (mic ? 'Ouve só ' : 'Toca só em ') + d.n : (mic ? 'Usa o microfone padrão' : 'Toca no aparelho padrão') + ' (' + (padrao(a.lado)?.n || 'nenhum') + ')';
         return `<div class="ap ${a.m ? 'calado' : ''}" title="${esc(a.n + ' · ' + onde + '. O mesmo volume do mixer do Windows')}">${a.fechado ? FECHADO : `${slProg(a, dd)}<span class="vl">${a.v}%</span>${UI.mudo(a.m, dd)}`}</div>`; };
       // device format list (engine "mixfmt" = { id, bits, taxa, canais, lista: [[bits, taxa]], erro })
+      // one choice turns the other listening off first; the screen follows at once, the engine answer ('fah:mic') confirms it
+      const pintaOuv = () => { el.querySelectorAll('[data-ouv]').forEach((b) => { b.outerHTML = ouvBt(b.dataset.ouv); });
+        const k = pop()._k; if (k?.startsWith('ouv:')) { const g = k.slice(4); pop().querySelectorAll('[data-ouvm]').forEach((x) => { const on = x.dataset.ouvm === g + '|' + ouvModo(g); x.classList.toggle('on', on); x.setAttribute('aria-checked', on); }); } };
+      const escolheOuv = (g, k) => { if (k === ouvModo(g)) return fechaPop();
+        if (g === 'som') App.comparar.fixo(k === 'sem');
+        else { const m = App.estado.mic || {};
+          if (k !== 'voz' && m.ouvir) manda({ tipo: 'micouvir', on: false }); if (k !== 'sai' && m.ouvirSai) manda({ tipo: 'micouvirsai', on: false });
+          if (k === 'voz') manda({ tipo: 'micouvir', on: true }); if (k === 'sai') manda({ tipo: 'micouvirsai', on: true });
+          App.estado.mic = { ...m, ouvir: k === 'voz', ouvirSai: k === 'sai' }; }
+        pintaOuv(); fechaPop(); };
       const FMT = (d) => `<h5>Formato de ${esc(d.n)}<small>O mesmo ajuste das configurações de som do Windows${d.c ? ' · ' + esc(d.c) : ''}</small></h5><div class="fmts" role="radiogroup" data-fmts="${esc(d.id)}"><p class="fmt-av">Lendo formatos…</p></div>
         ${d.p ? '<p class="fmt-av des-av">Em uso agora: para desativar, torne outro aparelho o padrão.</p>' : `<button class="fmt desat" data-desat="${d.k}"><span>Desativar este aparelho</span></button>`}`;
       const poeFmt = (N) => { const L = pop().querySelector(`.fmts[data-fmts="${CSS.escape(N.id)}"]`); if (!L) return;
@@ -577,6 +601,8 @@
         const ib = e.target.closest('[data-info]'); if (ib) return abreFmt(ib);
         const fm = e.target.closest('[data-fmt]'); if (fm) return escolheFmt(fm);
         const ds = e.target.closest('[data-desat]'); if (ds) { const d = acha(ds.dataset.desat); if (!d || d.p) return; fechaPop(); manda({ tipo: 'mixativar', id: d.id, desativar: true }); App.toast?.(d.n + ' desativado. Para ativar de volta, use o botão ao lado do título.'); return; }
+        const ov = e.target.closest('[data-ouv]'); if (ov) { const g = ov.dataset.ouv, sem = ouvMotivo(g); if (sem && ouvModo(g) === 'nada') { App.toast?.(sem, 5000); return; } if (pop()._k === 'ouv:' + g) return fechaPop(); abrePop('ouv:' + g, OUVPOP(g), ov, 0); pop().classList.add('formato', 'ouvir'); return; }
+        const om = e.target.closest('[data-ouvm]'); if (om) { const [g, k] = om.dataset.ouvm.split('|'); escolheOuv(g, k); return; }
         const ob = e.target.closest('[data-off]'); if (ob) { const k = 'o:' + ob.dataset.off; if (pop()._k === k) return fechaPop(); abrePop(k, OFFLISTA(ob.dataset.off), ob, 0); pop().classList.add('formato'); return; }
         const at = e.target.closest('[data-ativa]'); if (at) { fechaPop(); manda({ tipo: 'mixativar', id: at.dataset.ativa, desativar: false }); return; }
         const b = e.target.closest('[data-cx]'); if (b) { const d = acha(b.dataset.cx); if (!tudo(d).length) return; const k = 'c:' + d.k; if (pop()._k === k) return fechaPop(); return abrePop(k, caixa(d), b, 1); }
@@ -590,7 +616,8 @@
       const marcaInj = () => el.querySelectorAll('.agora[data-g=som] .chip').forEach((c) => { const a = S.soltos.find((x) => x.k === c.dataset.chip); if (!a) return;
         const rt = c.querySelector('.rt'), m = marca(a); if (rt._m !== m) { rt._m = m; rt.innerHTML = cara(a) + selo(a); } });
       // copies changed in the engine (or a program closed): boxes/banners redrawn only when the copy list really changed
-      addEventListener('fah:mic', () => E.tela === 'mixer' && !arr && refazCopias());
+      addEventListener('fah:mic', () => { if (E.tela !== 'mixer') return; pintaOuv(); if (!arr) refazCopias(); });
+      ['comparar', 'motor'].forEach((t) => addEventListener('fah:' + t, () => E.tela === 'mixer' && pintaOuv()));
       addEventListener('fah:clones', () => E.tela === 'mixer' && !arr && refazCopias());
       // bypass buttons + the strip line follow the engine, in place (no rebuild)
       const marcaByp = () => el.querySelectorAll('[data-byp]').forEach((b) => { const d = acha(b.dataset.byp); if (!d) return; const e = byEstado(d);

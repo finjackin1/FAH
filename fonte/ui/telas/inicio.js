@@ -106,7 +106,7 @@
   S.ligado.eqmic = true;   // 13/12: the mic Equalizador has no switch any more (flat = off), so an old "off" must not silence it while it is edited
 
   // live state (engine): motor {ligado, erro, saidas}, niveis {entrada, saidas[{pico}], mic, micSai}, s71auto {perfil, fonte}, cabo71 {on}
-  const V = { comparar: false, espera: '', somEm: 0 };
+  const V = { comparar: false, fixo: false, espera: '', somEm: 0 };   // comparar = hearing without FAH; fixo = set from Mixer > Ouvir (stays until turned off), otherwise it is a hold (key C)
   Object.defineProperty(V, 'vista', { get: () => App.vista.por.inicio });   // side Som | Mic of the effect tab; the Equalizador has its own (App.vista.por.eq)
   const motor = () => S.motor || {};
   const ligado = () => !!motor().ligado;
@@ -145,22 +145,16 @@
     const real = (S.dispositivos?.mic || []).find((d) => d.p)?.n, entra = mm.entrada || real || 'Seu microfone', ep = /^(.*?)\s*\((.+)\)$/.exec(entra);
     const sub = !som ? (V.espera || (semCabo ? 'Falta um cabo virtual para o microfone' : mm.erro && !ml ? 'O microfone não ligou' : ml ? 'Limpando a sua voz para as chamadas e jogos' : 'Desligado: os programas ouvem o seu microfone direto, sem limpeza'))
       : V.espera ? V.espera : semS ? App.cabo.motivo() + ': o som vai direto para o fone' : erro ? 'O som não ligou: ' + q(m.erro) : !lig ? 'Desligado: o Windows toca direto no fone'
-      : V.comparar ? 'Ouvindo sem o FAH. Solte para voltar.' : toca ? `${q(fonteNome || 'Som tocando')} → ${q(saida)}${perfil ? ' · perfil ' + q(perfil) : ''}` : `Nada tocando · pronto em ${q(saida)}`;
-    // no cable: dimmed but hoverable (a native disabled button shows no tip), click repeats the reason
-    const trava = (ok, sem) => (ok ? '' : sem ? 'aria-disabled="true"' : 'disabled');
+      : V.comparar ? (V.fixo ? 'Ouvindo sem o FAH. Para voltar: Mixer › Ouvir › Desligado.' : 'Ouvindo sem o FAH. Solte para voltar.') : toca ? `${q(fonteNome || 'Som tocando')} → ${q(saida)}${perfil ? ' · perfil ' + q(perfil) : ''}` : `Nada tocando · pronto em ${q(saida)}`;
     // 13/12: no master "Ligado" switch any more; the buttons here only appear when something is off or broken (power stays on its own: starts with the app)
     const acoes = !som && semCabo && mm.podeInstalar ? `<button class="btn forte" id="micinst" data-dica="Instalar cabo do microfone|O FAH baixa o Virtual Audio Cable Lite, que é grátis, e abre o instalador dele.|Aceite a licença e deixe a pasta como está">${ico('baixa')}Instalar cabo do microfone</button>`
       : !som && !ml && !semCabo ? `<button class="btn forte" id="ligamic" data-dica="Ligar o microfone|O FAH vira o microfone padrão do Windows e limpa a sua voz.">${ico('mic')}Ligar o microfone</button>`
       : som && semS ? `<button class="btn forte" id="cabo" data-dica="${q(App.cabo.motivo())}|Clique para ver o que fazer">${ico('baixa')}Ver o que fazer</button>`
       : som && !erro && !lig ? `<button class="btn forte" id="ligasom" data-dica="Ligar o som|O FAH volta a tratar o som do PC">${ico('fone')}Ligar o som</button>`
       : som && erro ? `<button class="btn forte" id="tenta">Tentar de novo</button>` : '';
-    // 14/12 (user): compare / listen buttons are not part of the card: they sit in the title bar (#b-fx, next to minimize), Início only, in the side color.
-    // Mic has two: "O que sai" = headphones + arrow out (everything the call receives), "Minha voz" = mic + waves (only how you sound). Label fixed, state in aria-pressed
-    const bt = (id, icone, on, ok, sem, titulo, dicaOk) => `<button id="${id}" class="${on ? 'on' : ''}${sem ? ' apagada' : ''}" aria-label="${titulo}" aria-pressed="${!!on}" ${trava(ok, sem)} data-dica="${sem ? titulo + '|' + q(sem === true ? '' : sem) : titulo + '|' + dicaOk}">${ico(icone)}</button>`;
-    const fx = som ? bt('cmp', 'ouvido', V.comparar, lig, semS && motivoSom(), 'Comparar', 'Segure para ouvir sem o FAH. Solte e ele volta.|Atalho: segure C')
-      : bt('ouvirsai', 'saida', mm.ouvirSai, ml, semCabo && motivoMic(), 'Ouvir o que sai no microfone', 'Você ouve no fone tudo o que a chamada recebe: sua voz e os programas mandados para o microfone.|Use fone para não dar microfonia')
-      + bt('ouvir', 'minhavoz', mm.ouvir, ml, semCabo && motivoMic(), 'Ouvir minha voz', 'Você ouve no fone a voz como os outros vão ouvir.|Use fone para não dar microfonia');
-    barraFx.style.setProperty('--fx', `var(--${som ? 'som' : 'mic'})`); barraFx.innerHTML = fx;
+    // 18/12 (user): no listen buttons in the title bar any more: Mixer has ONE "Ouvir" button per side (Som: Desligado / Sem o FAH; Mic: Desligado / Minha voz / O que sai). Key C still holds "sem o FAH".
+    const fx = '';
+    barraFx.classList.add('vazio'); barraFx.style.setProperty('--fx', `var(--${som ? 'som' : 'mic'})`); barraFx.innerHTML = fx;
     const etiqueta = som ? (V.comparar ? 'Sem o FAH' : !lig ? 'Desligado' : toca ? 'Tocando agora' : 'Pronto') : ml ? 'Sua voz' : 'Microfone';
     const nome = som ? saida : ep ? ep[2] : entra;
     const opcoes = som ? Est.html(ico) : `<section class="opcoes">${tileMic('ruido')}</section>`;
@@ -191,7 +185,7 @@
   // tooltip + toast (own balloon after 600 ms still, 150 ms with data-dica-ja, always inside the window; Mixer uses it too)
   const dica = document.createElement('div'); dica.className = 'i-dica'; document.body.append(dica); let tD = 0, alvo = null;
   const fechaDica = () => { clearTimeout(tD); dica.classList.remove('on'); alvo = null; };
-  addEventListener('mouseover', (e) => { const a = e.target.closest?.('.t-inicio [data-dica],.t-mesa [data-dica],.cb [data-dica]'); if (a === alvo) return; fechaDica(); alvo = a;
+  addEventListener('mouseover', (e) => { const a = e.target.closest?.('.t-inicio [data-dica],.t-mesa [data-dica],.cb [data-dica],.t-cfg [data-dica]'); if (a === alvo) return; fechaDica(); alvo = a;
     if (!a) return; tD = setTimeout(() => { const [t, ...l] = a.dataset.dica.split('|'); dica.innerHTML = `<b>${t}</b>${l.map((x) => `<span>${x}</span>`).join('')}`;
       const r = a.getBoundingClientRect(); dica.style.left = '0px'; dica.style.top = '0px'; dica.classList.add('on');
       const w = dica.offsetWidth, h = dica.offsetHeight; const x = r.left + r.width / 2 - w / 2; let y = r.bottom + 8; if (y + h > innerHeight - 8) y = r.top - h - 8;
@@ -203,9 +197,11 @@
   App.toast = toast;                                   // other screens (mic) use the same short notice
 
   // hold = hear without FAH (engine "comparar" = whole chain bypassed)
-  const comparar = (v) => { if (V.comparar === v) return; V.comparar = v; App.motor.enviar({ tipo: 'comparar', on: v }); redesenhar(); };
+  const comparar = (v) => { if (V.comparar === v) return; V.comparar = v; App.motor.enviar({ tipo: 'comparar', on: v }); redesenhar(); dispatchEvent(new CustomEvent('fah:comparar')); };
+  // Mixer > Ouvir (Som) uses this: fixo(true) = stays "sem o FAH" until fixo(false); motivo() = why it cannot be used now ('' = ok)
+  App.comparar = { ativo: () => V.comparar, fixo: (on) => { V.fixo = !!on; comparar(!!on); }, motivo: () => (App.cabo.semSom() ? motivoSom() : !ligado() ? 'O som está desligado: ligue o som na tela Início para comparar' : '') };
   let segC = false;
-  const soltarComparar = () => { segC = false; comparar(false); };
+  const soltarComparar = () => { segC = false; if (!V.fixo) comparar(false); };
   addEventListener('keydown', (e) => { if (S.tela !== 'inicio' || V.vista !== 'som' || e.key.toLowerCase() !== 'c' || e.repeat || e.ctrlKey || e.altKey || !ligado()) return; segC = true; comparar(true); });
   addEventListener('keyup', (e) => { if (e.key.toLowerCase() === 'c' && segC) soltarComparar(); });
   addEventListener('blur', soltarComparar);
@@ -216,7 +212,7 @@
   let ultAviso71 = '';
   addEventListener('fah:cabo71', (e) => { const c = e.detail || {}, t = c.erro || c.msg || ''; if (t === ultAviso71) return; ultAviso71 = t; if (t && App.toast) App.toast(t, 5000); });
   // 's71liga' is not here: the tiles and the Caixas chip follow it in place (estereo.js)
-  ['motor', 's71auto', 'cabo71', 'mic', 'cabo'].forEach((t) => addEventListener('fah:' + t, () => { if (t === 'motor' || t === 'mic') V.espera = ''; if (!ligado()) V.comparar = false; if (S.tela === 'inicio') redesenhar(); }));
+  ['motor', 's71auto', 'cabo71', 'mic', 'cabo'].forEach((t) => addEventListener('fah:' + t, () => { if (t === 'motor' || t === 'mic') V.espera = ''; if (!ligado()) { V.comparar = false; V.fixo = false; } if (S.tela === 'inicio') redesenhar(); }));
   // 64 bars = real spectrum, 22.2 Hz..18 kHz log bands. Engine 'espectro' {a, d} = dB per band entering / leaving the equalizer
   // (asked per tab or Equalizador screen, nothing is computed off screen). Height scale -66..-6 dB; rise at once, fall 48 dB/s. Still bars are not repainted (idle CPU)
   // Microfone tab (06/12, user: "mostrando onde o NC ... tá atuando com cores diferentes"): engine 'micetapas' {f, n} =
@@ -269,14 +265,6 @@
       App.motor.enviar({ tipo: 'cabo71?' });
       barraFx.hidden = false;
       if (!novo) return;
-      // title-bar buttons (see desenhar): compare is hold-to-hear, the two mic ones toggle
-      barraFx.addEventListener('pointerdown', (ev) => { const b = ev.target.closest('#cmp'); if (!b || ev.button || !ligado()) return; comparar(true);
-        const sol = () => { soltarComparar(); removeEventListener('pointerup', sol); }; addEventListener('pointerup', sol); });
-      barraFx.addEventListener('click', (ev) => {
-        if (ev.target.closest('#cmp.apagada')) { toast(motivoSom(), 5000); return; }
-        if (ev.target.closest('#ouvirsai.apagada,#ouvir.apagada')) { toast(motivoMic(), 5000); return; }
-        if (ev.target.closest('#ouvirsai')) { App.motor.enviar({ tipo: 'micouvirsai', on: !mic().ouvirSai }); return; }
-        if (ev.target.closest('#ouvir')) { App.motor.enviar({ tipo: 'micouvir', on: !mic().ouvir }); return; } });
       el.addEventListener('click', (ev) => {
         // Som without cable: opens the cable screen. Buttons below only exist while the path is off (no master switch since 13/12)
         if (ev.target.closest('#cabo')) { fechaDica(); App.cabo.abrir(); return; }

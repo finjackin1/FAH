@@ -21,7 +21,7 @@ public sealed class Espectro
     double preDb;
     /// <summary>Automatic display gain on (Som side). Never touches the sound.</summary>
     public bool Auto;
-    const double Alvo = -26, Silencio = -90;                // level the music is shown at / under this = silence, the gain holds
+    const double Alvo = -26, Silencio = -75;                // level the music is shown at / under this = silence: bars blank, the gain holds (18/12: hiss near -85 was boosted +60 dB into full bars)
     double nivel = double.NaN;                               // followed music level (dB): rises in ~0.3 s, falls in ~4 s
 
     readonly Complex[] z = new Complex[N];
@@ -61,6 +61,7 @@ public sealed class Espectro
         int ini = fim - N;
         Par(antes, ini, depois, ini);
         double volta = -Math.Min(0, preDb), g = Auto ? Ganho() : 0;
+        if (double.IsNaN(g)) { Array.Fill(a, -120); Array.Fill(d, -120); return true; }   // inaudible level: nothing to draw
         for (int b = 0; b < Bandas; b++)
         {
             double incl = faixas[b].incl;
@@ -161,7 +162,8 @@ public sealed class Espectro
     {
         double s = 0; for (int k = 1; k < N / 2; k++) s += pa[k];
         double l = 10 * Math.Log10(s / SenoCheio + 1e-20);
-        if (l > Silencio) nivel = double.IsNaN(nivel) ? l : nivel + (l - nivel) * (l > nivel ? 0.1 : 0.0075);   // per read (30 ms)
+        if (l <= Silencio) return double.NaN;
+        nivel = double.IsNaN(nivel) ? l : nivel + (l - nivel) * (l > nivel ? 0.1 : 0.0075);   // per read (30 ms)
         return double.IsNaN(nivel) ? 0 : Math.Clamp(Alvo - nivel, -20, 60);
     }
 
