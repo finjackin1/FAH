@@ -54,9 +54,9 @@
   .t-mesa .vf .nv{position:absolute;left:12px;width:4px;bottom:0;border-radius:2px;background:var(--ac)}
   .t-mesa .vf .bt{position:absolute;left:2px;width:24px;height:12px;margin-bottom:-6px;border-radius:4px;background:#fff;box-shadow:0 2px 6px rgba(0,0,0,.35)}
   .t-mesa .vf:focus-visible{outline:0}.t-mesa .vf:focus-visible .bt{box-shadow:0 0 0 3px var(--ac)}
-  .t-mesa .med{display:flex;gap:4px}.t-mesa .med i{position:relative;width:4px;border-radius:2px;background:var(--controle)}
-  .t-mesa .med i::after{content:"";position:absolute;left:0;right:0;bottom:0;height:calc(var(--n,0)*100%);border-radius:2px;background:linear-gradient(to top,var(--ok) 70%,#ffd60a 88%,var(--perigo));transition:height .09s linear}
-  .t-mesa .med i::before{content:"";position:absolute;left:-1px;right:-1px;height:2px;bottom:calc(var(--pk,0)*100%);background:var(--fg2);border-radius:1px;opacity:min(1,calc(var(--pk,0)*40))}
+  .t-mesa .med{display:flex;gap:4px}.t-mesa .med i{position:relative;overflow:hidden;width:4px;border-radius:2px;background:var(--controle)}
+  .t-mesa .med i::after{content:"";position:absolute;left:0;right:0;bottom:0;height:var(--h,0);background:var(--cor,var(--ok))}
+  .t-mesa .med i::before{content:"";position:absolute;left:0;right:0;height:var(--ph,0);bottom:var(--pb,0);background:var(--corp,var(--fg2))}
   .t-mesa .vl{font-size:13px;color:var(--fg2);font-variant-numeric:tabular-nums;height:16px}
   .t-mesa .bts{display:flex;gap:8px}
   .t-mesa .eng{border:0;width:32px;height:32px;border-radius:50%;background:var(--controle);color:var(--fg2);cursor:help;display:grid;place-items:center;padding:0}
@@ -280,11 +280,29 @@
   const soltosDe = (g) => S.soltos.filter((a) => a.lado === g);
 
   // ---- levels: engine "mixniv" {d: {deviceId: [L, R]}, a: {"lado:exe": peak}}; browser = simulated
-  const pico = {};
-  const pinta = (e, k, v) => { pico[k] = Math.max(v, (pico[k] || 0) - .025); e.style.setProperty('--n', v.toFixed(3)); e.style.setProperty('--pk', pico[k].toFixed(3)); };
+  // Strip meters: dB scale (-60..0 dB), moved every frame (the engine speaks every 100 ms): fast up, slow down, peak line holds 0.8 s then falls.
+  // One color for the whole bar, from its level: green up to -30 dB, yellow at -14, orange at -7, red at 0.
+  const CORES = [[.5, 48, 209, 88], [.77, 255, 214, 10], [.89, 255, 140, 10], [1, 255, 69, 58]];
+  const corDe = (n) => { let i = CORES.findIndex((c) => n <= c[0]); if (i < 0) i = CORES.length - 1; const b = CORES[i], a = CORES[i - 1] || b, t = a === b ? 0 : (n - a[0]) / (b[0] - a[0]);
+    return `rgb(${[1, 2, 3].map((j) => Math.round(a[j] + (b[j] - a[j]) * t)).join()})`; };
+  const emDb = (v) => (v > .001 ? Math.min(1, 1 + Math.log10(v) / 3) : 0);
+  const meds = {}; let quadroId = 0, antesQ = 0;   // meds[strip + channel] = { a: target, n: shown, pk: peak, seg: hold left }
+  const quadro = (agora) => { quadroId = 0; const el = App.$('.t-mesa'); if (!el || E.tela !== 'mixer') return;
+    const dt = Math.min(.1, Math.max(0, (agora - antesQ) / 1000)); antesQ = agora; let anda = false;
+    for (const m of Object.values(meds)) { m.n = m.a > m.n ? m.n + (m.a - m.n) * (1 - Math.exp(-dt / .035)) : Math.max(m.a, m.n - dt * .6);
+      if (m.n >= m.pk) { m.pk = m.n; m.seg = .8; } else if ((m.seg -= dt) < 0) m.pk = Math.max(m.n, m.pk - dt * .4);
+      if (Math.abs(m.a - m.n) > .001 || m.pk - m.n > .001) anda = true; }
+    // edges sit on real screen pixels (also at 135 %), so nothing blurs or changes thickness; the peak line shows only 3+ px clear of the bar
+    const px = devicePixelRatio || 1, esp = Math.max(1, Math.round(2 * px)), l = [];
+    el.querySelectorAll('.tira').forEach((t) => t.querySelectorAll('.med i').forEach((e, i) => { const m = meds[t.dataset.k + i]; if (m) l.push([e, m, e.getBoundingClientRect()]); }));
+    for (const [e, m, r] of l) { const base = Math.round(r.bottom * px), alt = base - Math.round(r.top * px), h = Math.round(m.n * alt), pb = Math.min(alt, Math.round(m.pk * alt)) - esp, sob = r.bottom - base / px;
+      const poe = (k, v) => e.style.setProperty(k, v), ver = pb - h >= Math.round(3 * px);
+      poe('--h', h ? h / px + sob + 'px' : '0'); poe('--cor', corDe(m.n)); poe('--pb', pb / px + sob + 'px'); poe('--ph', ver ? esp / px + 'px' : '0'); poe('--corp', corDe(m.pk)); }
+    if (anda) quadroId = requestAnimationFrame(quadro); };
   const niveis = (N) => { const el = App.$('.t-mesa'); if (!el || E.tela !== 'mixer') return;
     el.querySelectorAll('.tira').forEach((t) => { const d = acha(t.dataset.k), lr = (d && !d.m && N.d[d.id]) || [0, 0];
-      t.querySelectorAll('.med i').forEach((e, i) => pinta(e, t.dataset.k + i, lr[i])); });
+      t.querySelectorAll('.med i').forEach((e, i) => { (meds[t.dataset.k + i] ??= { a: 0, n: 0, pk: 0, seg: 0 }).a = emDb(lr[i] || 0); }); });
+    if (!quadroId) { antesQ = performance.now(); quadroId = requestAnimationFrame(quadro); }
     el.querySelectorAll('[data-chip]').forEach((c) => c.style.setProperty('--n', (N.a[c.dataset.chip] || 0).toFixed(3)));
     el.querySelectorAll('[data-injc]').forEach((c) => c.style.setProperty('--n', (N.a['som:' + c.dataset.injc] || 0).toFixed(3)));
     el.querySelectorAll('.cx:not(.vazia)').forEach((b) => { const d = acha(b.dataset.cx); b.style.setProperty('--n', Math.max(0, ...d.fixos.map((a) => N.a[a.lado + ':' + a.x] || 0)).toFixed(3)); });

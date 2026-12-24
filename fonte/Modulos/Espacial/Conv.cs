@@ -1,6 +1,7 @@
 // DSP pieces of Som 7.1: FFT, partitioned convolution (OLS, block 512), RBJ biquads.
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.Intrinsics;
 
 namespace FAH.Espacial;
 
@@ -8,14 +9,15 @@ namespace FAH.Espacial;
 public sealed class Fft
 {
     public readonly int N;
-    readonly int[] rev;
+    readonly int[] troca;                       // pairs (i, j) of the bit reversal, only the ones that swap
     readonly double[] tc, ts;
 
     public Fft(int n)
     {
         N = n; int lg = 0; while ((1 << lg) < n) lg++;
-        rev = new int[n];
-        for (int i = 0; i < n; i++) { int r = 0; for (int b = 0; b < lg; b++) if ((i & (1 << b)) != 0) r |= 1 << (lg - 1 - b); rev[i] = r; }
+        var rev = new int[n]; var tr = new List<int>();
+        for (int i = 0; i < n; i++) { int r = 0; for (int b = 0; b < lg; b++) if ((i & (1 << b)) != 0) r |= 1 << (lg - 1 - b); rev[i] = r; if (r > i) { tr.Add(i); tr.Add(r); } }
+        troca = [.. tr];
         zr = new double[n]; zi = new double[n];
         tc = new double[n]; ts = new double[n];
         for (int h = 1; h < n; h <<= 1) for (int k = 0; k < h; k++) { tc[h + k] = Math.Cos(Math.PI * k / h); ts[h + k] = -Math.Sin(Math.PI * k / h); }
@@ -28,13 +30,19 @@ public sealed class Fft
         else Nucleo(re, im);
     }
 
+    static readonly int V = Vector<double>.Count;
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    static Vector<double> Ler(ref double r, int i) => Unsafe.ReadUnaligned<Vector<double>>(ref Unsafe.As<double, byte>(ref Unsafe.Add(ref r, i)));
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    static void Por(ref double r, int i, Vector<double> v) => Unsafe.WriteUnaligned(ref Unsafe.As<double, byte>(ref Unsafe.Add(ref r, i)), v);
+
     // 02/12 radix-2 forward FFT, first two stages fused (no multiplications), twiddles contiguous per stage (tc/ts[h + k] for half-size h), no bounds checks
     void Nucleo(double[] re, double[] im)
     {
         int n = N;
         ref double r0 = ref System.Runtime.InteropServices.MemoryMarshal.GetArrayDataReference(re);
         ref double i0 = ref System.Runtime.InteropServices.MemoryMarshal.GetArrayDataReference(im);
-        for (int i = 0; i < n; i++) { int j = rev[i]; if (j > i) { (re[i], re[j]) = (re[j], re[i]); (im[i], im[j]) = (im[j], im[i]); } }
+        for (int t = 0; t < troca.Length; t += 2) { int i = troca[t], j = troca[t + 1]; (re[i], re[j]) = (re[j], re[i]); (im[i], im[j]) = (im[j], im[i]); }
         for (int i = 0; i < n; i += 4)
         {
             double ar = Unsafe.Add(ref r0, i), ai = Unsafe.Add(ref i0, i), br = Unsafe.Add(ref r0, i + 1), bi = Unsafe.Add(ref i0, i + 1);
@@ -48,6 +56,20 @@ public sealed class Fft
         for (int h = 4; h < n; h <<= 1)
         {
             int len = h << 1;
+            if (h >= V)
+            {   // 23/12 several butterflies at once: same operations in the same order, so the result is bit for bit the scalar one
+                for (int i = 0; i < n; i += len)
+                {
+                    ref double ra = ref Unsafe.Add(ref r0, i); ref double ia = ref Unsafe.Add(ref i0, i); ref double rb = ref Unsafe.Add(ref r0, i + h); ref double ib = ref Unsafe.Add(ref i0, i + h);
+                    for (int k = 0; k < h; k += V)
+                    {
+                        var wr = Ler(ref wc, h + k); var wi = Ler(ref ws, h + k); var br = Ler(ref rb, k); var bi = Ler(ref ib, k); var ar = Ler(ref ra, k); var ai = Ler(ref ia, k);
+                        var xr = br * wr - bi * wi; var xi = br * wi + bi * wr;
+                        Por(ref rb, k, ar - xr); Por(ref ib, k, ai - xi); Por(ref ra, k, ar + xr); Por(ref ia, k, ai + xi);
+                    }
+                }
+                continue;
+            }
             for (int i = 0; i < n; i += len)
                 for (int k = 0; k < h; k++)
                 {
@@ -59,6 +81,9 @@ public sealed class Fft
                 }
         }
     }
+
+    /// <summary>All exact zeros.</summary>
+    public static bool Nulo(ReadOnlySpan<double> x) => !x.ContainsAnyExcept(0.0);
 
     /// <summary>rfft of x (zero-padded/truncated to N): bins 0..N/2 into re/im (length N used as work).</summary>
     public void Real(ReadOnlySpan<double> x, double[] re, double[] im)
@@ -117,6 +142,7 @@ public sealed class Convolucao
     readonly Fft fft = new(N);
     readonly double[] wr = new double[N], wi = new double[N], yl = new double[KP], yli = new double[KP], yr = new double[KP], yri = new double[KP];
     readonly int[] idx; readonly double[] lixo1 = new double[KP], lixo2 = new double[KP];
+    readonly bool[] mudo;                       // [slot*C+c] 23/12 that input frame was all zero (speaker playing nothing now): no FFT, no multiplications; its xr / xi are stale
     readonly bool[] usado;                      // 02/12: an input with only all-zero responses (OFF speaker) needs no FFT
 
     public Convolucao(double[][][] respostas)
@@ -139,10 +165,10 @@ public sealed class Convolucao
         for (int i = 0; i < hr.Length; i += 2)              // a (p, c) pair is skipped only if both ears are zero
             if (hr[i] != null || hr[i + 1] != null) { hr[i] ??= new double[KP]; hi[i] ??= new double[KP]; hr[i + 1] ??= new double[KP]; hi[i + 1] ??= new double[KP]; }
         (xr, xi, ant) = Estado(P, C);
-        usado = Usados(); idx = new int[C];
+        usado = Usados(); idx = new int[C]; mudo = new bool[P * C]; Array.Fill(mudo, true);
     }
 
-    Convolucao(Convolucao b) { C = b.C; P = b.P; hr = b.hr; hi = b.hi; (xr, xi, ant) = Estado(P, C); usado = b.usado; idx = new int[C]; }
+    Convolucao(Convolucao b) { C = b.C; P = b.P; hr = b.hr; hi = b.hi; (xr, xi, ant) = Estado(P, C); usado = b.usado; idx = new int[C]; mudo = new bool[P * C]; Array.Fill(mudo, true); }
 
     bool[] Usados() { var u = new bool[C]; for (int p = 0; p < P; p++) for (int c = 0; c < C; c++) if (hr[(p * C + c) * 2] != null) u[c] = true; return u; }
 
@@ -164,7 +190,7 @@ public sealed class Convolucao
         for (int p = 0; p < np; p++)
         {
             int de = (o.pos - p + o.P) % o.P, para = (P - p) % P;
-            for (int c = 0; c < C; c++) { if (!usado[c] && !o.usado[c]) continue; o.xr[de * C + c].CopyTo(xr[para * C + c], 0); o.xi[de * C + c].CopyTo(xi[para * C + c], 0); }
+            for (int c = 0; c < C; c++) { mudo[para * C + c] = o.mudo[de * C + c]; if (mudo[para * C + c] || (!usado[c] && !o.usado[c])) continue; o.xr[de * C + c].CopyTo(xr[para * C + c], 0); o.xi[de * C + c].CopyTo(xi[para * C + c], 0); }
         }
         for (int i = 0; i < C; i++) o.ant[i].CopyTo(ant[i], 0);
         pos = 0;
@@ -174,7 +200,7 @@ public sealed class Convolucao
     public void Bloco(double[][] x, Span<double> l, Span<double> r)
     {
         pos = (pos + 1) % P;
-        int nu = 0; for (int c = 0; c < C; c++) if (usado[c]) idx[nu++] = c;
+        int nu = 0; for (int c = 0; c < C; c++) if (!(mudo[pos * C + c] = !usado[c] || (Fft.Nulo(x[c]) && Fft.Nulo(ant[c])))) idx[nu++] = c;
         for (int j = 0; j < nu; j += 2)
         {   // two inputs per FFT (an input with only all-zero responses is skipped altogether)
             int c1 = idx[j], c2 = j + 1 < nu ? idx[j + 1] : -1;
@@ -192,7 +218,7 @@ public sealed class Convolucao
             {
                 double[] ar = xr[slot * C + c], ai = xi[slot * C + c];
                 int h = (p * C + c) * 2;
-                if (hr[h] is not { } lr) continue;
+                if (mudo[slot * C + c] || hr[h] is not { } lr) continue;
                 double[] li = hi[h]!, rr = hr[h + 1]!, ri = hi[h + 1]!;
                 for (int k = 0; k < KP; k += w)
                 {
@@ -263,6 +289,45 @@ public sealed class Biquads
             }
             z[zi, 0] = x1; z[zi, 1] = x2; z[zi, 2] = y1; z[zi, 3] = y2;
         }
+    }
+
+    /// <summary>23/12 the same cascade (same coefficients, 1 channel each) over many signals: 4 at a time, bit for bit what Processar gives.
+    /// A signal of exact zeros whose filter has already rung out is skipped.</summary>
+    public static void ProcessarVarios(ReadOnlySpan<Biquads?> bs, double[][] x, int n)
+    {
+        Span<int> vivos = stackalloc int[bs.Length]; int nv = 0;
+        for (int c = 0; c < bs.Length; c++)
+        {
+            if (bs[c] is not { } b) continue;
+            if (Fft.Nulo(x[c].AsSpan(0, n)))
+            {
+                bool resto = false; foreach (var v in b.z) if (Math.Abs(v) > 1e-30) { resto = true; break; }
+                if (!resto) { Array.Clear(b.z); continue; }
+            }
+            vivos[nv++] = c;
+        }
+        int j = 0;
+        for (; j + 4 <= nv; j += 4)
+        {
+            Biquads a = bs[vivos[j]]!, b = bs[vivos[j + 1]]!, c = bs[vivos[j + 2]]!, d = bs[vivos[j + 3]]!;
+            var xa = x[vivos[j]].AsSpan(0, n); var xb = x[vivos[j + 1]].AsSpan(0, n); var xc = x[vivos[j + 2]].AsSpan(0, n); var xd = x[vivos[j + 3]].AsSpan(0, n);
+            for (int s = 0; s < a.k.Length; s++)
+            {
+                var q = a.k[s]; Vector256<double> q0 = Vector256.Create(q[0]), q1 = Vector256.Create(q[1]), q2 = Vector256.Create(q[2]), q3 = Vector256.Create(q[3]), q4 = Vector256.Create(q[4]);
+                Vector256<double> Z(int i) => Vector256.Create(a.z[s, i], b.z[s, i], c.z[s, i], d.z[s, i]);
+                Vector256<double> x1 = Z(0), x2 = Z(1), y1 = Z(2), y2 = Z(3);
+                for (int i = 0; i < n; i++)
+                {
+                    var v = Vector256.Create(xa[i], xb[i], xc[i], xd[i]);
+                    var y = q0 * v + q1 * x1 + q2 * x2 - q3 * y1 - q4 * y2;
+                    x2 = x1; x1 = v; y2 = y1; y1 = y;
+                    xa[i] = y[0]; xb[i] = y[1]; xc[i] = y[2]; xd[i] = y[3];
+                }
+                void G(int i, Vector256<double> v) { a.z[s, i] = v[0]; b.z[s, i] = v[1]; c.z[s, i] = v[2]; d.z[s, i] = v[3]; }
+                G(0, x1); G(1, x2); G(2, y1); G(3, y2);
+            }
+        }
+        for (; j < nv; j++) bs[vivos[j]]!.Processar(x[vivos[j]], 0, n);
     }
 
     /// <summary>Carry the filter memory over from an older cascade of the same shape (no click when the design is rebuilt).</summary>

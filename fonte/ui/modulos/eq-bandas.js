@@ -7,7 +7,7 @@ const EQP = (() => {
   const icone = (t) => `<svg class="ico-f" viewBox="0 0 24 16"><path d="${ICO[t]}"/></svg>`;
   // selected/off classes on every [data-card], type buttons lit
   const marca = (el, H) => { el.querySelectorAll('[data-card]').forEach((c) => { const i = +c.dataset.card, b = H.E.bandas[i]; if (!b) return;
-      c.classList.toggle('sel', i === H.E.sel); c.classList.toggle('off', !b.on); });
+      c.classList.toggle('sel', i === H.E.sel); c.classList.toggle('off', !b.on); c.classList.toggle('sem', b.t === 'pb' || b.t === 'pa'); });
     el.querySelectorAll('[data-tset]').forEach((t) => { const [i, tt] = t.dataset.tset.split(':'); t.classList.toggle('on', H.E.bandas[i]?.t === tt); }); };
   return { ICO, icone, marca };
 })();

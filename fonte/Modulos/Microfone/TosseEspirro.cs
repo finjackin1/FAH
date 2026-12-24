@@ -98,7 +98,7 @@ public sealed class TosseEspirro : IDisposable
         var sw = new Stopwatch();
         while (!fim)
         {
-            Thread.Sleep(5);                                   // Windows timer: really ~15.6 ms, so hops are caught up below
+            Thread.Sleep(Ligado ? 10 : 100);                   // a hop is 20 ms; Windows really sleeps ~15.6 ms here, so hops are caught up below
             long agora = vad.Escritos;
             if (!Ligado) { seguidos = 0; cortando = false; ult = agora; continue; }
             if (agora - ult > Taxa / 2) ult = agora - Passo;   // fell far behind (machine busy): skip to now

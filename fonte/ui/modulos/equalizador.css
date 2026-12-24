@@ -21,11 +21,12 @@ body:has(.tela:not(.fora) .pq) .barra{background:#000}
 .pq .topo .bt:active,.pq .topo .bt.seg{background:#303034;color:var(--ac)}
 /* Mover tudo: everything that moves together is lit in the side color (graphic sliders / bands that are ON) */
 .pq .fd .po{transition:box-shadow .2s}.pq .curva .alca{transition:fill .2s}
-.pq.todos .fd[data-k^="g."] .po,.pq.todos [data-card]:not(.off) .fd[data-k$=".g"] .po{box-shadow:inset 0 0 0 2px var(--ac)}
-.pq.todos .curva .pt:not(.off) .alca{fill:currentColor}
+.pq.todos .fd[data-k^="g."] .po,.pq.todos [data-card]:not(.off):not(.sem) .fd[data-k$=".g"] .po{box-shadow:inset 0 0 0 2px var(--ac)}
+.pq.todos .curva .pt:not(.off):not(.sem) .alca{fill:currentColor}
 /* Mover tudo (side color) and Zerar (red) = tinted pills set apart from the mode / A-B group by a thin divider; each color says its function */
 .pq .topo .tsep{width:1px;height:22px;background:var(--linha,#333);margin:0 6px;flex:none}
 .pq .topo .bt.acao{gap:7px;padding:0 16px 0 12px}.pq .topo .bt.acao svg{width:18px;height:18px;flex:none}
+.pq .topo .bt.copia:disabled{opacity:.4;cursor:default;pointer-events:auto}
 .pq .topo .bt.mover{background:color-mix(in srgb,var(--ac) 16%,transparent);color:var(--ac)}
 .pq .topo .bt.mover:hover{background:color-mix(in srgb,var(--ac) 26%,transparent)}
 .pq .topo .bt.mover.seg,.pq .topo .bt.mover:active{background:var(--ac);color:#000}

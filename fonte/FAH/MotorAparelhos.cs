@@ -14,6 +14,29 @@ sealed partial class Motor
     volatile bool somSemAparelho, micSemAparelho;          // path paused only for lack of a real device (never set by the user's own off)
     DateTime perdaSom = DateTime.MinValue, perdaMic = DateTime.MinValue;
     const int HistoricoMax = 8;
+    // 22/12 user (ported from FAH-linux 24/12): the output he picked by hand is kept apart from the one in use (Bluetooth speaker connects
+    // after FAH opens). A stand-in never overwrites it, and the sound goes back to it when it shows up. Same rule as WirePlumber's
+    // node.restore-default-targets (pipewire.pages.freedesktop.org/wireplumber/daemon/configuration/settings.html).
+    const string ChaveEscolhida = "saidaEscolhida";
+    volatile string? escolhidaFalhou;                      // picked output that did not open: not tried again until it leaves the list
+
+    /// <summary>Output the user picked by hand (null = never picked).</summary>
+    string? Escolhida { get { lock (tEstado) return estado.TryGetValue(ChaveEscolhida, out var e) && e.ValueKind == JsonValueKind.String ? e.GetString() : null; } }
+
+    /// <summary>Playing on a stand-in and the picked output is listed again: the sound goes back to it (caller holds trava).</summary>
+    void VoltarEscolhida()
+    {
+        if (fluxo == null || destinos.Count == 0 || Escolhida is not { } nome || Reais(true) is not { } reais) return;
+        var a = reais.FirstOrDefault(x => x.Nome == nome);
+        if (a == null) { escolhidaFalhou = null; return; }
+        if (destinos[0].NomeReal == nome || escolhidaFalhou == nome) return;
+        Log("a saída escolhida conectou: o som volta para " + nome);
+        guarda.NovoOriginal(a.Id);
+        Fechar();
+        if (Ligar(true)) { Aviso($"{nome} conectou. O som voltou para ela."); return; }
+        escolhidaFalhou = nome;
+        Ligar(true);
+    }
 
     /// <summary>Remember a real device as the one in use: state key ("saida"/"mic") + most-recent-first list (key + "Hist"). Caller holds tEstado and saves.</summary>
     void Lembrar(string chave, string nome)
@@ -140,6 +163,7 @@ sealed partial class Motor
             else if (espSom && fluxo == null && somSemAparelho && Reais(true) is { Count: > 0 }) { Log("voltou uma saída de som: ligando o som"); Ligar(); }
             if (micSumiu && fluxoMic != null && fluxoMic.NomeReal == mi) MicPerdido(mi!);
             else if (espMic && fluxoMic == null && micSemAparelho && Reais(false) is { Count: > 0 }) { Log("voltou um microfone: ligando o microfone"); LigarMic(); }
+            VoltarEscolhida();
         }
     }
 }

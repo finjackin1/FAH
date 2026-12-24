@@ -362,7 +362,7 @@ App.modulo({ id: 'eq', lado: 'som', ordem: 1, semChave: true,nome: 'Equalizador'
       const idade = Math.round(performance.now() - nasceT); if (idade > 350) nasce = -1;
       // numbered points, 40 px target; the chosen one on top
       alcas = [...E.bandas.keys()].sort((a, z) => (a === E.sel) - (z === E.sel)).map((i) => { const b = E.bandas[i], x = fx(b.f), y = fy(b.g), k = morre?.i === i ? 1 - morre.p : 1, sel = i === E.sel;
-        return `<g class="pt ${b.on ? '' : 'off'}" data-b="${i}" opacity="${(b.on ? 1 : .4) * k}"><circle class="toque" cx="${x}" cy="${y}" r="20"/><circle class="alca ${sel ? 'sel' : ''} ${i === nasce ? 'nasce' : ''}" style="animation-delay:-${i === nasce ? idade : 0}ms" cx="${x}" cy="${y}" r="${(sel ? 13 : 10) * k}"/><text class="nu" x="${x}" y="${y + 4.2}">${i + 1}</text></g>`; }).join('');
+        return `<g class="pt ${b.on ? '' : 'off'} ${b.t === 'pb' || b.t === 'pa' ? 'sem' : ''}" data-b="${i}" opacity="${(b.on ? 1 : .4) * k}"><circle class="toque" cx="${x}" cy="${y}" r="20"/><circle class="alca ${sel ? 'sel' : ''} ${i === nasce ? 'nasce' : ''}" style="animation-delay:-${i === nasce ? idade : 0}ms" cx="${x}" cy="${y}" r="${(sel ? 13 : 10) * k}"/><text class="nu" x="${x}" y="${y + 4.2}">${i + 1}</text></g>`; }).join('');
       const b = E.bandas[pega]; if (b) { const x = Math.max(80, Math.min(W - 80, fx(b.f))), y = fy(b.g) < 68 ? fy(b.g) + 24 : fy(b.g) - 52;
         alcas += `<g class="dica"><rect x="${x - 76}" y="${y}" width="152" height="28" rx="14"/><text x="${x}" y="${y + 18.5}">${fmt(`b.${pega}.f`)}  ·  ${fmt(`b.${pega}.g`)}</text></g>`; } }
     return `<svg viewBox="0 0 ${W} ${H}">${grade}<g class="resp"><path d="${p}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>${alcas}</svg>`; };
@@ -412,7 +412,8 @@ App.modulo({ id: 'eq', lado: 'som', ordem: 1, semChave: true,nome: 'Equalizador'
     // full rebuild only for structure changes (mode, new band); entry animation only on first mount
     // A/B menu follows the values: abVer repaints it when the set of items not at 0 dB changes (set after abPinta, below)
     let abSig = '', abVer = () => {}, abIr = () => {}, abSoma = '';   // abIr(true|false) = go to B (original sound) / back to A; set below, after the screen exists
-    let grupo = false;                        // "Mover tudo": every graphic slider / every ON band moves together, dB only (not saved)
+    let pintaCopia = () => {};                // button "Copiar do ...": label / tooltip / disabled follow the mode (set below, after the screen exists)
+    let grupo = false;                       // "Mover tudo": every graphic slider / every ON band moves together, dB only (not saved)
     let desenhado = '';                       // sound the screen shows now (set by atualiza)
     const soma = () => JSON.stringify([E.modo, E.pre, E.g, E.bandas, E.bass, E.treble, E.teto]);
     const abAssina = () => soma() + JSON.stringify(App.aq?.atual?.b ?? 0);   // what B was made from: any change of it sends the sound back to A
@@ -424,7 +425,7 @@ App.modulo({ id: 'eq', lado: 'som', ordem: 1, semChave: true,nome: 'Equalizador'
       el.innerHTML = `<div class="pq ${cfg.autoeq ? 'com-aq' : ''}">
         <div class="painel ${anima ? 'entra' : ''}"><div class="topo">
           ${botaoPreset()}
-          <div class="dir">${UI.segmento([['grafico', ICO_G, 'Gráfico: um slider por faixa'], ['param', ICO_PA, 'Paramétrico: pontos na curva, com frequência e largura']], E.modo, { campo: 'eqmodo' })}${abHtml()}<i class="tsep"></i><button class="bt acao mover ${grupo ? 'seg' : ''}" data-todos="1" title="Seleciona todos os pontos ou sliders: arrastar um move todos juntos, mantendo a curva (só muda os dB). Ctrl+A liga · Esc desliga"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v16M8 8l4-4 4 4M8 16l4 4 4-4"/></svg><span>Mover tudo</span></button><i class="tsep"></i><button class="bt acao zerar" data-reset="1" title="Volta tudo a 0 dB: equalizador, graves e agudos, limite e AutoEQ"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 2.6-5.9L4 8.5M4 4v4.5h4.5"/></svg><span>Zerar</span></button></div></div>
+          <div class="dir">${UI.segmento([['grafico', ICO_G, 'Gráfico: um slider por faixa'], ['param', ICO_PA, 'Paramétrico: pontos na curva, com frequência e largura']], E.modo, { campo: 'eqmodo' })}${abHtml()}<i class="tsep"></i><button class="bt acao mover ${grupo ? 'seg' : ''}" data-todos="1" title="Seleciona todos os pontos ou sliders: arrastar um move todos juntos, mantendo a curva (só muda os dB). Ctrl+A liga · Esc desliga"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v16M8 8l4-4 4 4M8 16l4 4 4-4"/></svg><span>Mover tudo</span></button><button class="bt acao copia" data-copia="1"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M5 15V6.5A2.5 2.5 0 0 1 7.5 4H15"/></svg><span></span></button><i class="tsep"></i><button class="bt acao zerar" data-reset="1" title="Volta tudo a 0 dB: equalizador, graves e agudos, limite e AutoEQ"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 2.6-5.9L4 8.5M4 4v4.5h4.5"/></svg><span>Zerar</span></button></div></div>
           <div class="fpre"></div><canvas class="som"></canvas><div class="curva"></div><div class="esc" aria-hidden="true"></div></div>
         <div class="baixo ${anima ? 'entra' : ''}" style="animation-delay:.06s">${baixo}
           <div class="tone"><div class="par">${knob('bass', 'Graves')}${knob('treble', 'Agudos')}</div><div class="lim">${knob('teto', 'Limite')}</div></div></div>${cfg.extra ? cfg.extra(anima) : ''}</div>`;
@@ -448,7 +449,7 @@ App.modulo({ id: 'eq', lado: 'som', ordem: 1, semChave: true,nome: 'Equalizador'
       medir(cv); cv.innerHTML = svgCurva(); eixos(cv);
       if (E.modo === 'param') App.eqParam.pinta(el, HH());   // first: may swap parts that the loops below paint
       el.querySelectorAll('.fd').forEach(pintaFader);
-      el.querySelector('.pq')?.classList.toggle('todos', grupo); el.querySelector('[data-todos]')?.classList.toggle('seg', grupo);
+      el.querySelector('.pq')?.classList.toggle('todos', grupo); el.querySelector('[data-todos]')?.classList.toggle('seg', grupo); pintaCopia();
       el.querySelectorAll('.kn').forEach((k) => pintaKnob(k, k.closest('[style*="--cor"]')?.style.getPropertyValue('--cor'))); abVer(); desenhado = soma(); pintaFavs(); };
     // favorites bar: the generic module header's slot (telas/modulo.js .cab-x), repainted only when it changes
     const cabX = cfg.porSaida ? el.closest('.t-mod')?.querySelector('.cab-x') : null; let favSig = '';
@@ -564,14 +565,38 @@ App.modulo({ id: 'eq', lado: 'som', ordem: 1, semChave: true,nome: 'Equalizador'
     // "Mover tudo": one dB offset for the whole selection (graphic: the 10 sliders; parametric: bands that are ON), so the curve keeps its shape.
     // The offset is limited ONCE for the group (so the extreme one stops at ±15 dB and the others stay in place relative to it), then added to
     // every start value: clamping each one alone would squash the shape (GoJS forum "squish"; Telerik: limit the group's bounds)
-    const alvos = () => (E.modo === 'grafico' ? E.g.map((_, i) => ['g', i]) : E.bandas.map((b, i) => (b.on ? ['b', i] : null)).filter(Boolean));
+    // Low-pass / high-pass bands stay out of the group: their "gain" is the depth of the cut (-15 = full cut), not a level, and one sitting at -15
+    // (every imported Peace/APO pass filter is) would block the whole group from going down.
+    const naGrupo = (b) => !!b?.on && b.t !== 'pb' && b.t !== 'pa';
+    const alvos = () => (E.modo === 'grafico' ? E.g.map((_, i) => ['g', i]) : E.bandas.map((b, i) => (naGrupo(b) ? ['b', i] : null)).filter(Boolean));
     const vg = ([t, i]) => (t === 'g' ? E.g[i] : E.bandas[i].g);
-    const doGrupo = (k) => { const m = /^(?:g\.(\d+)|b\.(\d+)\.g)$/.exec(k || ''); return !!m && (m[1] !== undefined ? E.modo === 'grafico' : !!E.bandas[+m[2]]?.on && E.modo === 'param'); };
+    const doGrupo = (k) => { const m = /^(?:g\.(\d+)|b\.(\d+)\.g)$/.exec(k || ''); return !!m && (m[1] !== undefined ? E.modo === 'grafico' : naGrupo(E.bandas[+m[2]]) && E.modo === 'param'); };
     const moverGrupo = (base, d, exato) => { const [a, b, passo] = RG.g, al = alvos(); if (!al.length || al.length !== base.length) return false;
       if (!exato) d = Math.round(d / passo) * passo;
       d = Math.max(a - Math.min(...base), Math.min(b - Math.max(...base), d));
       al.forEach((x, k) => { const v = Math.round((base[k] + d) * 1e6) / 1e6; if (x[0] === 'g') E.g[x[1]] = v; else E.bandas[x[1]].g = v; });
       if (E.modo === 'grafico') E.preset = ''; mexeu(); return true; };
+    // "Copiar do ...": rebuilds this mode's EQ from the other mode's, same sound as close as the mode allows (the pre-amp, tone and limit are shared).
+    // Graphic = 10 fixed frequencies, ±15 dB, 0.5 dB steps; parametric = free bands (max MAXB). Both ways: the 10 gains are fitted (a few passes of
+    // "correct the error at each frequency", clamped to ±15) so that the response of the new EQ matches the old one at the 10 frequencies; the
+    // parametric side keeps only the bands that are not 0 dB. Ctrl+Z (desfazer.js) brings the old one back.
+    const origem = () => (E.modo === 'grafico' ? E.bandas.some((b) => b.on && Math.abs(b.g) >= .005) : E.g.some((v) => v));
+    const copiaEq = () => { if (!origem()) return;
+      const grade = Array.from({ length: 48 }, (_, i) => 25 * Math.pow(18000 / 25, i / 47));   // log-spaced points where the two curves are compared
+      const alvo = grade.map((f) => resp(f, false, E.modo === 'grafico' ? { modo: 'param', bandas: E.bandas } : { modo: 'grafico', g: E.g }));
+      const monta = (g) => (E.modo === 'grafico' ? { modo: 'grafico', g } : { modo: 'param', bandas: g.map((v, i) => ({ t: 'pico', f: HZ[i], g: v, q: QG, on: 1 })) });
+      const erro = (g) => { const s = monta(g); return grade.reduce((a, f, j) => a + (alvo[j] - resp(f, false, s)) ** 2, 0); };
+      // coordinate descent: each gain tries ±step (4, 2, 1, .5 dB) and keeps the move when the squared difference of the curves gets smaller
+      const r = HZ.map(() => 0); let e = erro(r);
+      for (const passo of [4, 2, 1, .5]) for (let n = 0; n < 40; n++) { let mexeu1 = false;
+        HZ.forEach((_, i) => { for (const d of [passo, -passo]) { const v = r[i] + d; if (Math.abs(v) > 15) continue; r[i] = v; const x = erro(r); if (x < e - 1e-9) { e = x; mexeu1 = true; break; } r[i] = v - d; } });
+        if (!mexeu1) break; }
+      if (E.modo === 'grafico') { E.g = r; E.preset = ''; }
+      else { E.bandas = HZ.map((f, i) => ({ t: 'pico', f, g: r[i], q: QG, on: 1 })).filter((b) => b.g); E.sel = 0; mexeu(); }
+      App.toast?.(E.modo === 'grafico' ? 'EQ copiada do Paramétrico' : 'EQ copiada do Gráfico'); corpo(); };
+    pintaCopia = () => { const b = el.querySelector('[data-copia]'); if (!b) return; const de = E.modo === 'grafico' ? 'Paramétrico' : 'Gráfico', vazio = !origem();
+      b.querySelector('span').textContent = 'Copiar do ' + de; b.disabled = vazio;
+      b.title = vazio ? `O ${de} está sem ajustes para copiar` : `Refaz esta EQ igual à do ${de}, no que este modo permite (${E.modo === 'grafico' ? '10 faixas fixas, até ±15 dB' : 'pontos nas mesmas 10 frequências, sem os que ficam em 0 dB'}). Ctrl+Z desfaz`; };
     const valPonteiro = (e) => { if (ar.fonte === 'kn') return (ar.y0 - e.clientY) / 180 * (RG.g[1] - RG.g[0]);
       if (ar.fonte === 'fd') { const r = ar.el.querySelector('.tr').getBoundingClientRect(); return desnorm(ar.el.dataset.k, 1 - (e.clientY - r.top) / r.height); }
       const r = el.querySelector('.curva').getBoundingClientRect(); return ffy((e.clientY - r.top) / r.height * H); };
@@ -579,13 +604,13 @@ App.modulo({ id: 'eq', lado: 'som', ordem: 1, semChave: true,nome: 'Equalizador'
     el.addEventListener('pointerdown', (e) => { if (e.target.closest('[data-c]')) return;
       const z = e.target.closest('.fd,.kn'); if (e.button === 1 && z) { e.preventDefault(); if (grupo && doGrupo(z.dataset.k)) return; acabar(); gravar(z.dataset.k, PADRAO[tipoDe(z.dataset.k)]); return atualiza(); }   // wheel click = reset
       const p = e.button === 1 && e.target.closest('.pt');   // wheel click on a point: only its gain back to 0
-      if (p) { e.preventDefault(); const i = +p.dataset.b; if (E.modo !== 'param' || morre || ocupado || ar || !E.bandas[i] || (grupo && E.bandas[i].on)) return; acabar(); gravar(`b.${i}.g`, 0); return atualiza(); }
+      if (p) { e.preventDefault(); const i = +p.dataset.b; if (E.modo !== 'param' || morre || ocupado || ar || !E.bandas[i] || (grupo && naGrupo(E.bandas[i]))) return; acabar(); gravar(`b.${i}.g`, 0); return atualiza(); }
       if (e.button !== 0) return;
       const a = e.target.closest('.pt'), cv = e.target.closest('.curva'), f = e.target.closest('.fd'), k = e.target.closest('.kn');
       // parametric: empty place = new point already held; a point = chosen, and it moves only after 3 px
       if (cv && (morre || ocupado || E.modo !== 'param')) return;
       const px = cv?.getBoundingClientRect(), X = px && (e.clientX - px.left) / px.width * W, Y = px && (e.clientY - px.top) / px.height * H;
-      if (a && grupo && E.bandas[+a.dataset.b]?.on) { acabar(); E.sel = +a.dataset.b; ar = { tipo: 'grupo', fonte: 'pt', i: E.sel, x0: e.clientX, y0: e.clientY, base: alvos().map(vg) }; ar.v0 = valPonteiro(e); }
+      if (a && grupo && naGrupo(E.bandas[+a.dataset.b])) { acabar(); E.sel = +a.dataset.b; ar = { tipo: 'grupo', fonte: 'pt', i: E.sel, x0: e.clientX, y0: e.clientY, base: alvos().map(vg) }; ar.v0 = valPonteiro(e); }
       else if (f && grupo && doGrupo(f.dataset.k)) { acabar(); ar = { tipo: 'grupo', fonte: 'fd', el: f, base: alvos().map(vg) }; ar.v0 = valPonteiro(e); f.classList.add('ar'); }
       else if (a) { acabar(); E.sel = +a.dataset.b; const b = E.bandas[E.sel]; ar = { tipo: 'alca', i: E.sel, x0: e.clientX, y0: e.clientY, dx: fx(b.f) - X, dy: fy(b.g) - Y }; }
       else if (cv) { if (E.bandas.length >= MAXB) return; acabar();
@@ -621,6 +646,7 @@ App.modulo({ id: 'eq', lado: 'som', ordem: 1, semChave: true,nome: 'Equalizador'
       if (t.closest('[data-salvar]')) { e.stopPropagation(); return salvar(); }
       if (t.closest('[data-eqp]')) return App.eqpAbrir?.();
       if (t.closest('[data-todos]')) { grupo = !grupo; return atualiza(); }
+      if (t.closest('[data-copia]')) return copiaEq();
       const pr = t.closest('[data-preset]'); if (pr) { e.stopPropagation(); const n = pr.dataset.preset;
         if (t.closest('[data-apaga]')) { delete E.meus[n]; if (E.preset === n) E.preset = ''; el.querySelector('.pop').innerHTML = popHtml(); menu(true); return atualiza(); }
         return aplicar(n); }

@@ -230,12 +230,12 @@ sealed partial class Motor : IHost, IDisposable
             var ach = ConferirCabo();
             if (ach.Cabo is not { } cb) { Erro = null; Status(); return false; }   // the veil explains it (no extra error line)
             var cabo = cb.Tocar; string captar = cb.Captar.Nome;
-            // real output = current Windows default (if it is not the cable), else the last one we played to
+            // real output = the one the user picked (MotorAparelhos.cs), else current Windows default (if it is not the cable), else the last one we played to
             // (reconnects run with the cable as default: 7.1 switch), else first real one
             var reais = Aparelhos.Listar(true).Where(a => !a.Virtual).ToList();
             var pad = reais.FirstOrDefault(a => a.Padrao);
             var ultima = estado.TryGetValue("saida", out var us) && us.ValueKind == JsonValueKind.String ? us.GetString() : null;
-            var saida = pad ?? reais.FirstOrDefault(a => a.Nome == ultima) ?? reais.FirstOrDefault();
+            var saida = reais.FirstOrDefault(a => a.Nome == Escolhida && a.Nome != escolhidaFalhou) ?? pad ?? reais.FirstOrDefault(a => a.Nome == ultima) ?? reais.FirstOrDefault();
             if (saida == null)
             {
                 somSemAparelho = true; Erro = null; Status();
@@ -409,6 +409,7 @@ sealed partial class Motor : IHost, IDisposable
             if (mic && fluxoMic != null) { TrocarMicReal(a); return; }
             lock (trava)
             {
+                if (!mic) { escolhidaFalhou = null; lock (tEstado) { estado[ChaveEscolhida] = JsonSerializer.SerializeToElement(a.Nome); Base.GravarEstado(estado); } }
                 if (mic || fluxo == null) { PadraoWindows.Definir(id, !mic); Log($"padrão do Windows ({(mic ? "microfone" : "som")}): {a.Nome}"); return; }
                 lock (tEstado) { estado["saida"] = JsonSerializer.SerializeToElement(a.Nome); Base.GravarEstado(estado); }
                 guarda.NovoOriginal(id);

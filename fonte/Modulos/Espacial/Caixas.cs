@@ -195,7 +195,7 @@ public sealed class Caixas
         }
         while (neJ >= B && nsJ + B <= Anel)
         {
-            bool vivo = false;
+            bool vivo = ch >= 8;   // 22/12: the 7.1 cable always counts as 7.1. It only did because of the cable's 16-bit noise; with exact zeros in the empty channels, stereo fell into the 2-channel-cable mode
             if (ch >= 8)
                 for (int i = 0; i < B && !vivo; i++) { int b = (weJ + i) % Anel * 8; for (int c = 2; c < 8; c++) if (c != 3 && Math.Abs(entJ[b + c]) > 1e-5f) { vivo = true; break; } }
             if (vivo) multiAte = ag + 10000;   // a quiet moment in a 7.1 game must not flip the decoder (+6 dB jump) and back
@@ -225,7 +225,7 @@ public sealed class Caixas
                 {   // bass management: the sub gets LFE + every ON main (low-passed at 80 Hz), the mains play above it
                     double wm = recebe71 ? 1.0 : na <= 2 ? 0.5 : 1.0 / na;   /* stereo is copied into every main: their bass adds up, so average it */ for (int c = 0; c < M; c++) if (pk.On[c]) { var x = x15[c]; for (int i = 0; i < B; i++) subB[i] += wm * x[i]; }
                     pk.LP?.Processar(subB, 0, B);
-                    for (int c = 0; c < M; c++) if (pk.On[c]) pk.XO[c]?.Processar(x15[c], 0, B);
+                    Biquads.ProcessarVarios(pk.XO, x15, B);   // XO exists only for the ON ones
                 }
                 else
                 {

@@ -17,6 +17,9 @@
 // each side carries (Avendano / Jot primary-ambient split); the rest is one panned source (angle from the big eigenvector) re-panned over
 // L / C / R. Below 150 Hz nothing moves (ramp to 400 Hz). Ambience copies get small delays (side 2.5 ms, rear 5, tops 1.5 / 3.5 / 5) so the
 // copies of one signal do not fuse into a phantom between speakers.
+using System.Numerics;
+using System.Runtime.Intrinsics;
+
 namespace FAH.Espacial;
 
 public sealed class Receptor
@@ -63,16 +66,33 @@ public sealed class Receptor
     public void Limpar()
     {
         foreach (var g in new[] { hist, pA, pB, cR, cI, pF, pS, cauda }) foreach (var a in g) Array.Clear(a);
+        Array.Clear(quietoA); Array.Clear(quietoL);
     }
+
+    // smoothing window of each bin (fixed): first, last + 1, 1 / width
+    static readonly (int A, int B, double Inv)[] janS = [.. Enumerable.Range(0, K).Select(k => { int w = Math.Max(1, k / Larg), a = Math.Max(0, k - w), b = Math.Min(K - 1, k + w); return (a, b + 1, 1.0 / (b - a + 1)); })];
+
+    /// <summary>acc = f * acc + (1 - f) * (a·b + c·d) (sinal = -1: a·b - c·d), several bins at a time.</summary>
+    static void Media(double[] acc, double f, double[] a, double[] b, double[] c, double[] d, bool menos = false)
+    {
+        int w = Vector<double>.Count, k = 0; var vf = new Vector<double>(f); var vg = new Vector<double>(1 - f);
+        for (; k + w <= K; k += w)
+        {
+            var p = new Vector<double>(a, k) * new Vector<double>(b, k); var q = new Vector<double>(c, k) * new Vector<double>(d, k);
+            (vf * new Vector<double>(acc, k) + vg * (menos ? p - q : p + q)).CopyTo(acc, k);
+        }
+        for (; k < K; k++) acc[k] = f * acc[k] + (1 - f) * (menos ? a[k] * b[k] - c[k] * d[k] : a[k] * b[k] + c[k] * d[k]);
+    }
+
+    // 23/12 blocks in a row with nothing in a pair's ambience / in a side's surround. Past CaudaQ the memory is gone (0.8^200 = 1e-19): cleared and skipped
+    const int CaudaQ = 200;
+    readonly bool[] sujo = new bool[Mains];     // output spectrum left something in oR / oI last block
+    readonly int[] quietoA = new int[4], quietoL = new int[2];
 
     void Suavizar(double[] src, double[] dst)
     {
         soma[0] = 0; for (int k = 0; k < K; k++) soma[k + 1] = soma[k] + src[k];
-        for (int k = 0; k < K; k++)
-        {
-            int w = Math.Max(1, k / Larg), a = Math.Max(0, k - w), b = Math.Min(K - 1, k + w);
-            dst[k] = (soma[b + 1] - soma[a]) / (b - a + 1);
-        }
+        for (int k = 0; k < K; k++) { var (a, b, inv) = janS[k]; dst[k] = (soma[b] - soma[a]) * inv; }
     }
 
     /// <summary>x[0..6] = FL FR C BL BR SL SR in (this block); out: x[0..14] = the 15 mains (one block late).</summary>
@@ -87,11 +107,11 @@ public sealed class Receptor
             if (t >= 0) { var h2 = hist[t]; for (int i = 0; i < NF; i++) tb[i] = h2[i] * jan[i]; } else Array.Clear(tb);
             if (t >= 0) fft.Par(ta, tb, sR[s], sI[s], sR[t], sI[t]); else fft.Par(ta, tb, sR[s], sI[s], tc, td);
         }
-        for (int o = 0; o < Mains; o++) { Array.Clear(oR[o]); Array.Clear(oI[o]); }
+        for (int o = 0; o < Mains; o++) if (sujo[o]) { Array.Clear(oR[o]); Array.Clear(oI[o]); }
         if (modo == Modo.Todas) Todas(multi);
         else if (modo == Modo.Direto || multi)
         {
-            for (int c = 0; c < 7; c++) for (int k = 0; k < K; k++) { oR[c][k] = sR[c][k]; oI[c][k] = sI[c][k]; }
+            for (int c = 0; c < 7; c++) { Array.Copy(sR[c], oR[c], K); Array.Copy(sI[c], oI[c], K); }
             if (modo != Modo.Direto && multi)
             {
                 double alt = modo == Modo.Jogo ? 0.25 : 0.4;
@@ -100,20 +120,20 @@ public sealed class Receptor
         }
         else Estereo(modo == Modo.Jogo ? 0.7 : 0.3, modo == Modo.Jogo ? PartJogo : PartSurround);
         if (modo == Modo.Surround || modo == Modo.Jogo) { Larga(L, Ls, Lw, 0); Larga(R, Rs, Rw, 1); }
-        for (int o = 0; o < Mains; o += 2)
-        {   // two outputs per inverse FFT; an output with an empty spectrum only lets its tail out
-            int u = o + 1 < Mains ? o + 1 : -1; bool nulo1 = Nulo(oR[o], oI[o], K), nulo2 = u < 0 || Nulo(oR[u], oI[u], K);
-            if (nulo1 && nulo2) { Saida(x[o], cauda[o], null); if (u >= 0) Saida(x[u], cauda[u], null); continue; }
-            if (u >= 0) fft.ParInversa(oR[o], oI[o], oR[u], oI[u], ta, tb); else fft.ParInversa(oR[o], oI[o], tc, td, ta, tb);
-            Saida(x[o], cauda[o], nulo1 ? null : ta);
-            if (u >= 0) Saida(x[u], cauda[u], nulo2 ? null : tb);
+        int o1 = -1;
+        for (int o = 0; o < Mains; o++)
+        {   // two outputs per inverse FFT; an output with an empty spectrum only lets its tail out and takes no place in a pair
+            if (!(sujo[o] = !Nulo(oR[o], oI[o], K))) { Saida(x[o], cauda[o], null); continue; }
+            if (o1 < 0) { o1 = o; continue; }
+            fft.ParInversa(oR[o1], oI[o1], oR[o], oI[o], ta, tb); Saida(x[o1], cauda[o1], ta); Saida(x[o], cauda[o], tb); o1 = -1;
         }
+        if (o1 >= 0) { Array.Clear(tc); Array.Clear(td); fft.ParInversa(oR[o1], oI[o1], tc, td, ta, tb); Saida(x[o1], cauda[o1], ta); }
     }
 
     readonly double[] ta = new double[NF], tb = new double[NF], tc = new double[K], td = new double[K];
 
-    static bool Nulo(double[] x) { for (int i = 0; i < x.Length; i++) if (x[i] != 0) return false; return true; }
-    static bool Nulo(double[] re, double[] im, int n) { for (int i = 0; i < n; i++) if (re[i] != 0 || im[i] != 0) return false; return true; }
+    static bool Nulo(double[] x) => Fft.Nulo(x);
+    static bool Nulo(double[] re, double[] im, int n) => Fft.Nulo(re.AsSpan(0, n)) && Fft.Nulo(im.AsSpan(0, n));
 
     /// <summary>Overlap-add one output: y = tail + windowed first half; tail = windowed second half (re = null: nothing new, just the tail).</summary>
     static void Saida(double[] y, double[] cd, double[]? re)
@@ -199,15 +219,25 @@ public sealed class Receptor
     {
         const double al = 0.8;
         double[] ar = oR[a], ai = oI[a], br = oR[b], bi = oI[b], pa = pA[q], pb = pB[q], xr = cR[q], xi = cI[q];
-        for (int k = 0; k < K; k++)
-        {
-            pa[k] = al * pa[k] + (1 - al) * (ar[k] * ar[k] + ai[k] * ai[k]);
-            pb[k] = al * pb[k] + (1 - al) * (br[k] * br[k] + bi[k] * bi[k]);
-            xr[k] = al * xr[k] + (1 - al) * (ar[k] * br[k] + ai[k] * bi[k]);
-            xi[k] = al * xi[k] + (1 - al) * (ai[k] * br[k] - ar[k] * bi[k]);
-        }
+        bool nada = Nulo(ar, ai, K) && Nulo(br, bi, K);
+        if (!nada) quietoA[q] = 0;
+        else if (quietoA[q] >= CaudaQ) return;
+        else if (++quietoA[q] == CaudaQ) { Array.Clear(pa); Array.Clear(pb); Array.Clear(xr); Array.Clear(xi); return; }
+        Media(pa, al, ar, ar, ai, ai); Media(pb, al, br, br, bi, bi); Media(xr, al, ar, br, ai, bi); Media(xi, al, ai, br, ar, bi, true);
+        if (nada) return;   // nothing to move up
         Suavizar(pa, sa); Suavizar(pb, sb); Suavizar(xr, sxr); Suavizar(xi, sxi);
-        for (int k = 0; k < K; k++)
+        int w = Vector<double>.Count, k0 = 0; var um = Vector<double>.One; var eps = new Vector<double>(1e-30); var valt = new Vector<double>(alt);
+        for (; k0 + w <= K; k0 += w)
+        {   // the loop below, several bins at a time (g2 under the floor = 0 = nothing moves)
+            var vpa = new Vector<double>(sa, k0); var vpb = new Vector<double>(sb, k0); var vxr = new Vector<double>(sxr, k0); var vxi = new Vector<double>(sxi, k0);
+            var pp = vpa * vpb; var sm = vpa + vpb + eps;
+            var coh = Vector.Min(um, Vector.SquareRoot((vxr * vxr + vxi * vxi) / (pp + eps)));
+            var g2 = Vector.Min(um, Vector.Max(Vector<double>.Zero, (um - coh) * (new Vector<double>(2) * Vector.SquareRoot(pp) / sm) * valt * new Vector<double>(peso, k0)));
+            g2 = Vector.ConditionalSelect(Vector.GreaterThan(g2, new Vector<double>(1e-6)), g2, Vector<double>.Zero);
+            var fica = Vector.SquareRoot(um - g2); var sai = Vector.SquareRoot(g2);
+            MoverV(ar, ai, k0, fica, sai, ra); MoverV(br, bi, k0, fica, sai, rb);
+        }
+        for (int k = k0; k < K; k++)
         {
             if (peso[k] <= 0) continue;
             double pp = sa[k] * sb[k], sm = sa[k] + sb[k] + 1e-30;
@@ -217,6 +247,17 @@ public sealed class Receptor
             double fica = Math.Sqrt(1 - g2), sai = Math.Sqrt(g2);
             Mover(ar, ai, k, fica, sai, ra); Mover(br, bi, k, fica, sai, rb);
         }
+    }
+
+    void MoverV(double[] re, double[] im, int k, Vector<double> fica, Vector<double> sai, (int A, double P)[] rota)
+    {
+        var r = new Vector<double>(re, k); var i = new Vector<double>(im, k); var vr = r * sai; var vi = i * sai;
+        foreach (var (j, p) in rota)
+        {
+            var g = new Vector<double>(Math.Sqrt(p));
+            (new Vector<double>(oR[j], k) + g * vr).CopyTo(oR[j], k); (new Vector<double>(oI[j], k) + g * vi).CopyTo(oI[j], k);
+        }
+        (r * fica).CopyTo(re, k); (i * fica).CopyTo(im, k);
     }
 
     void Mover(double[] re, double[] im, int k, double fica, double sai, (int A, double P)[] rota)
@@ -231,20 +272,39 @@ public sealed class Receptor
     {
         const double a = 0.7;
         double[] fRe = oR[f], fIm = oI[f], sRe = oR[s], sIm = oI[s], lF = pF[q], lS = pS[q], oW = oR[w], iW = oI[w];
-        for (int k = 0; k < K; k++)
-        {
-            lF[k] = a * lF[k] + (1 - a) * (fRe[k] * fRe[k] + fIm[k] * fIm[k]);
-            lS[k] = a * lS[k] + (1 - a) * (sRe[k] * sRe[k] + sIm[k] * sIm[k]);
-        }
+        Media(lF, a, fRe, fRe, fIm, fIm);
+        if (!Nulo(sRe, sIm, K)) quietoL[q] = 0;
+        else if (quietoL[q] >= CaudaQ) return;              // empty side: everything stays in the front
+        else if (++quietoL[q] == CaudaQ) { Array.Clear(lS); return; }
+        Media(lS, a, sRe, sRe, sIm, sIm);
         Suavizar(lF, sa); Suavizar(lS, sb);
-        for (int k = 0; k < K; k++)
+        int k0 = 0; Vector256<double> um = Vector256<double>.One, q90 = Vector256.Create(Math.PI / 2), pos = Vector256.Create(PosLarga);
+        for (; k0 + 4 <= K; k0 += 4)
+        {   // the loop below, 4 bins at a time
+            var va = Vector256.LoadUnsafe(ref sa[k0]); var vb = Vector256.LoadUnsafe(ref sb[k0]); var nn = Vector256.Sqrt(va + vb); var tem = Vector256.GreaterThan(nn, Vector256<double>.Zero);
+            var vf = Vector256.Sqrt(va); var vs = Vector256.Sqrt(vb); var cs = Vector256.ConditionalSelect(tem, vf / nn, um); var sn = Vector256.ConditionalSelect(tem, vs / nn, Vector256<double>.Zero);
+            // angle: short polynomial (1e-5), then one correction by the sine of what is left (error ~1e-16)
+            var troca = Vector256.GreaterThan(sn, cs); var r = Vector256.ConditionalSelect(troca, cs / sn, sn / cs); var r2 = r * r;
+            var phi = r * (Vector256.Create(.9998660) + r2 * (Vector256.Create(-.3302995) + r2 * (Vector256.Create(.1801410) + r2 * (Vector256.Create(-.0851330) + r2 * Vector256.Create(.0208351)))));
+            phi = Vector256.ConditionalSelect(troca, q90 - phi, phi);
+            var (s0, c0) = Vector256.SinCos(phi); phi += sn * c0 - cs * s0;
+            var p = phi / q90; var perto = Vector256.LessThanOrEqual(p, pos);
+            var (st, ct) = Vector256.SinCos(Vector256.ConditionalSelect(perto, p / pos, (p - pos) / (um - pos)) * q90);
+            var aF = ct & perto; var aW = Vector256.ConditionalSelect(perto, st, ct); var aS = Vector256.AndNot(st, perto);
+            Vector256<double> fr = Vector256.LoadUnsafe(ref fRe[k0]), fi = Vector256.LoadUnsafe(ref fIm[k0]), sr = Vector256.LoadUnsafe(ref sRe[k0]), si = Vector256.LoadUnsafe(ref sIm[k0]);
+            Vector256<double> pr = cs * fr + sn * sr, pi = cs * fi + sn * si, rr = sn * fr - cs * sr, ri = sn * fi - cs * si;
+            (aF * pr + sn * rr).StoreUnsafe(ref fRe[k0]); (aF * pi + sn * ri).StoreUnsafe(ref fIm[k0]);
+            (aS * pr - cs * rr).StoreUnsafe(ref sRe[k0]); (aS * pi - cs * ri).StoreUnsafe(ref sIm[k0]);
+            (Vector256.LoadUnsafe(ref oW[k0]) + aW * pr).StoreUnsafe(ref oW[k0]); (Vector256.LoadUnsafe(ref iW[k0]) + aW * pi).StoreUnsafe(ref iW[k0]);
+        }
+        for (int k = k0; k < K; k++)
         {
-            double phi = Math.Atan2(Math.Sqrt(sb[k]), Math.Sqrt(sa[k])), cs = Math.Cos(phi), sn = Math.Sin(phi);
+            double vs = Math.Sqrt(sb[k]), vf = Math.Sqrt(sa[k]), nn = Math.Sqrt(sa[k] + sb[k]), phi = Math.Atan2(vs, vf), cs = nn > 0 ? vf / nn : 1, sn = nn > 0 ? vs / nn : 0;
             double pr = cs * fRe[k] + sn * sRe[k], pi = cs * fIm[k] + sn * sIm[k];
             double rr = sn * fRe[k] - cs * sRe[k], ri = sn * fIm[k] - cs * sIm[k];
             double p = phi / (Math.PI / 2), aF, aW, aS;
-            if (p <= PosLarga) { double t = p / PosLarga * Math.PI / 2; aF = Math.Cos(t); aW = Math.Sin(t); aS = 0; }
-            else { double t = (p - PosLarga) / (1 - PosLarga) * Math.PI / 2; aF = 0; aW = Math.Cos(t); aS = Math.Sin(t); }
+            if (p <= PosLarga) { (aW, aF) = Math.SinCos(p / PosLarga * Math.PI / 2); aS = 0; }
+            else { (aS, aW) = Math.SinCos((p - PosLarga) / (1 - PosLarga) * Math.PI / 2); aF = 0; }
             fRe[k] = aF * pr + sn * rr; fIm[k] = aF * pi + sn * ri;
             sRe[k] = aS * pr - cs * rr; sIm[k] = aS * pi - cs * ri;
             oW[k] += aW * pr; iW[k] += aW * pi;

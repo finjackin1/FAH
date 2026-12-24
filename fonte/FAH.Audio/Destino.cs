@@ -58,6 +58,24 @@ public sealed class Destino : IDisposable
         o.PlaybackStopped += (_, e) => { if (ReferenceEquals(saida, o)) AoPerder?.Invoke(e.Exception); };
         o.Play();
         saida = o; NomeReal = ap.Nome; LatenciaMs = 20;
+        trava = new Timer(_ => Travar(ap.Id), null, 0, 250);
+    }
+
+    // FAH only carries sound: its own session in the Windows mixer (NAudio opens the process default session) goes back to 100 % / not muted.
+    // Windows also remembers a lowered session volume for the next run, so this runs right at the start too.
+    Timer? trava; int travando; MMDevice? travaDev; SimpleAudioVolume? travaVol;
+    void Travar(string id)
+    {
+        if (Interlocked.Exchange(ref travando, 1) != 0) return;
+        try
+        {
+            if (saida == null) return;
+            var v = travaVol ??= (travaDev = Aparelhos.Abrir(id)).AudioSessionManager.SimpleAudioVolume;
+            if (v.Volume < .999f) v.Volume = 1;
+            if (v.Mute) v.Mute = false;
+        }
+        catch { travaVol = null; }   // reopened on the next turn
+        finally { Volatile.Write(ref travando, 0); }
     }
 
     /// <summary>Raised (once per loss) when the device stops by itself. Handler must be cheap: it runs on NAudio's playback thread.</summary>
@@ -65,7 +83,7 @@ public sealed class Destino : IDisposable
 
     public void Fechar()
     {
-        var o = saida; saida = null;
+        var o = saida; saida = null; trava?.Dispose(); trava = null;
         try { o?.Stop(); o?.Dispose(); } catch { }
     }
 
