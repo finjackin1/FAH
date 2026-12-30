@@ -1,0 +1,51 @@
+import { Tema } from "tema.slint";
+import { Barra, Dock, Dica, Rot, CaixaValor, Editor, Moldura, Nav } from "componentes.slint";
+import { TelaEq, Eq } from "equalizador.slint";
+import { TelaMixer, Mix } from "mixer.slint";
+import { TelaInicio, TelaRuido, Ini } from "inicio.slint";
+import { TelaAjustes, Aju, TelaCabo, Cab } from "ajustes.slint";
+import { TelaPredefs, Pd, Aq } from "predefs.slint";
+export { Eq, Mix, Editor, Moldura, Nav, Ini, Aju, Cab, Dica, Pd, Aq }
+
+export component Janela inherits Window {
+    callback tecla(string, bool, bool) -> bool;        // key, ctrl, shift -> used
+    title: "FAH"; icon: @image-url("icones/fah.png"); no-frame: true;
+    preferred-width: 1280px; preferred-height: 720px; min-width: 640px; min-height: 360px;
+    background: Nav.tela == "eq" ? black : Tema.bg;
+    default-font-family: Tema.fonte; default-font-size: 14px;
+    forward-focus: foco;
+    property <string> tela: Nav.tela;
+    property <bool> livre: Editor.chave == "" && !Pd.escrevendo && !Eq.salvando;
+    // keys go back to the window when a text box closes or the screen changes
+    changed livre => { if (root.livre) { foco.focus(); } }
+    property <bool> nomeia: Pd.renomeia;
+    changed nomeia => { if (!root.nomeia) { foco.focus(); } }
+    changed tela => { foco.focus(); Nav.mudou(); }
+    foco := FocusScope { key-pressed(e) => { root.tecla(e.text, e.modifiers.control, e.modifiers.shift) ? accept : reject } }
+    property <float> p: Nav.fase ? 1 : 0; animate p { duration: 320ms; easing: Tema.curva; }
+    property <float> foi: Nav.fase ? root.p : 1 - root.p;
+    pure function onde(t: string) -> length { t == root.tela ? (1 - root.foi) * Nav.dir * root.width : -root.foi * Nav.dir * root.width }
+    property <float> giro: Nav.vira ? 0 : 1; animate giro { duration: Nav.vira ? 140ms : 220ms; easing: Nav.vira ? ease-in : ease-out; }
+    property <string> aquece: root.tela == "inicio" && Nav.sai == "" ? Nav.aquece : "";
+    if root.aquece == "eq": TelaEq { width: 100%; height: 100%; }
+    if root.aquece == "config": TelaAjustes { width: 100%; height: 100%; }
+    if root.aquece == "ruido": TelaRuido { width: 100%; height: 100%; }
+    if root.aquece == "mixer": TelaMixer { width: 100%; height: 100%; }
+    if root.aquece == "predefs" && !Pd.aberta: TelaPredefs { width: 100%; height: 100%; }
+    if root.aquece != "": TouchArea { scroll-event(e) => { accept } }       // nothing hidden can be clicked
+    if root.tela == "inicio" || Nav.sai == "inicio": TelaInicio { x: root.onde("inicio"); transform-scale-x: max(0.001, root.giro); width: 100%; height: 100%; }
+    if root.tela == "ruido" || Nav.sai == "ruido": TelaRuido { x: root.onde("ruido"); width: 100%; height: 100%; }
+    if root.tela == "eq" || Nav.sai == "eq": TelaEq { x: root.onde("eq"); transform-scale-x: max(0.001, root.giro); width: 100%; height: 100%; }
+    if root.tela == "mixer" || Nav.sai == "mixer": TelaMixer { x: root.onde("mixer"); width: 100%; height: 100%; }
+    if root.tela == "config" || Nav.sai == "config": TelaAjustes { x: root.onde("config"); width: 100%; height: 100%; }
+    Dock { y: root.height - 72px; }
+    if Pd.aberta: TelaPredefs { width: 100%; height: 100%; }
+    if Cab.aberto: TelaCabo { y: 40px; width: 100%; height: root.height - 40px; }
+    Barra { y: 0; }
+    if Editor.chave != "": CaixaValor { }
+    if Nav.recado != "": Rectangle { y: 56px; width: min(tr.preferred-width + 32px, root.width - 32px); height: tr.preferred-height + 16px; border-radius: min(20px, self.height / 2); background: Tema.bg3; drop-shadow-blur: 30px; drop-shadow-offset-y: 8px; drop-shadow-color: #00000080;
+        tr := Rot { text: Nav.recado; font-size: 13px; } }
+    if Dica.texto != "": Rectangle { width: td.preferred-width + 20px; height: td.preferred-height + 14px; border-radius: 8px; background: Tema.bg2; border-width: 1px; border-color: #ffffff24;
+        x: clamp(Dica.x - self.width / 2, 6px, root.width - self.width - 6px); y: Dica.acima ? Dica.y - self.height - 8px : Dica.y + 8px;
+        td := Rot { text: Dica.texto; font-size: 12px; color: Tema.fg; } }
+}

@@ -1,0 +1,220 @@
+// Equalizer screen. All values and math live in src/eq.rs; here only drawing and pointer events.
+import { Tema } from "tema.slint";
+import { Ico, Azulejo, Rot, Botao, ComDica, Knob, Interruptor, Deslizante, Editor } from "componentes.slint";
+
+export struct Faixa { nome: string, chave: string, v: float, txt: string }
+export struct Giro { n: float, z: float, txt: string }
+export struct Ponto { x: length, y: length, num: int, sel: bool, ligado: bool, passa: bool, esc: float }
+
+export struct Nome { nome: string, on: bool, meu: bool }
+export global Eq {
+    in property <int> lado; out property <color> cor: self.lado == 1 ? Tema.mic : Tema.som;
+    in property <[Nome]> favs; callback fav(string);
+    in property <string> correcao;                             // AutoEQ line over the chart
+    callback predefinicoes();
+    // mic side: preset list and voice tools
+    in property <string> preset; in property <[Nome]> presets; in-out property <bool> menu; in-out property <bool> salvando; in property <string> erro-nome;
+    callback usa(string); callback tira(string); callback salva(string) -> bool;
+    in-out property <int> aba; in property <bool> corte; in property <float> sss; callback muda-corte(); callback muda-sss(float);
+    in property <int> modo;                 // 0 graphic, 1 parametric
+    in property <Faixa> pre;
+    in property <[Faixa]> faixas;
+    in property <Giro> graves; in property <Giro> agudos; in property <Giro> limite;
+    in property <string> curva;
+    in property <string> esp-a; in property <string> esp-d; in property <string> esp-pontos;
+    in property <[Ponto]> pontos;
+    in property <bool> tem-banda; in property <int> tipo; in property <bool> banda-ligada; in property <int> sel;
+    in property <Giro> b-ganho; in property <Giro> b-freq; in property <Giro> b-larg;
+    in property <length> dica-x; in property <length> dica-y; in property <string> dica-txt;
+    in property <bool> grupo; in property <bool> no-b; in property <bool> comparavel; in property <bool> copiavel; in property <bool> aceso;
+    in-out property <string> pegado;        // key of the fader being dragged
+    in-out property <bool> mexendo;
+    callback medidas(length, length);
+    callback fader-pega(string, float); callback fader-move(float);
+    callback knob-pega(string); callback knob-move(float);
+    callback curva-pega(length, length); callback curva-move(length, length); callback curva-meio(length, length);
+    callback solta(); callback roda(string, bool); callback zera(string); callback edita(string) -> string;
+    callback muda-modo(int); callback ab(); callback mover-tudo(); callback copiar(); callback zerar();
+    callback muda-tipo(int); callback liga-banda(); callback apaga-banda();
+}
+
+component Fader inherits Rectangle {
+    in property <Faixa> f;
+    in property <bool> no-grupo;
+    property <length> trilho: root.height - 112px;
+    property <float> n: (root.f.v + 15) / 30;
+    property <length> pos: 32px + root.trilho * (1 - root.n);
+    property <length> zero: 32px + root.trilho / 2;
+    property <bool> preso: Eq.pegado == root.f.chave;
+    Rectangle { y: 16px; width: 2px; height: root.trilho + 32px; border-radius: 1px; background: #ffffff1f; }
+    Rectangle { y: min(root.pos, root.zero); width: 2px; height: abs(root.pos - root.zero); border-radius: 1px; background: Eq.cor; opacity: root.preso ? 1 : 0.4; }
+    Rectangle { y: root.pos - 28px; width: 30px; height: 56px; border-radius: 15px; background: #2a2a2f; border-width: 2px;
+        border-color: root.preso || root.no-grupo ? Eq.cor : ta.has-hover ? #a0a0a8 : #77777f; animate border-color { duration: 200ms; }
+        Rectangle { y: 26px; width: 14px; height: 4px; border-radius: 2px; background: #d8d8dc; } }
+    Rot { y: root.height - 41px; height: 20px; text: root.f.nome; font-weight: 700; }
+    Rot { y: root.height - 20px; height: 18px; text: root.f.txt; font-size: 12px; color: Tema.fg2; }
+    ta := TouchArea { mouse-cursor: ns-resize;
+        function val() -> float { return clamp(1 - (self.mouse-y - 32px) / root.trilho, 0, 1); }
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) { Eq.pegado = root.f.chave; Eq.mexendo = true; Eq.fader-pega(root.f.chave, self.val()); }
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.middle) { Eq.zera(root.f.chave); }
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) { Editor.texto = Eq.edita(root.f.chave); Editor.x = root.absolute-position.x + root.width / 2; Editor.y = root.absolute-position.y + root.pos; Editor.chave = root.f.chave; }
+            if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) { Eq.pegado = ""; Eq.mexendo = false; Eq.solta(); } }
+        moved => { if (root.preso) { Eq.fader-move(self.val()); } }
+        double-clicked => { Eq.zera(root.f.chave); }
+        scroll-event(e) => { Eq.roda(root.f.chave, e.delta-y > 0); accept } }
+}
+
+component Girador inherits Rectangle {
+    in property <Giro> g; in property <string> nome; in property <string> chave;
+    in property <length> tam: 104px; in property <bool> lado;    // lado: text beside (band strip)
+    width: lado ? tam + 8px + max(52px, t1.preferred-width) : tam; height: lado ? tam : tam + 38px;
+    Knob { x: 0; y: 0; tam: root.tam; n: root.g.n; zn: root.g.z; cor: Eq.cor; }
+    t1 := Rot { x: root.lado ? root.tam + 8px : (root.width - self.width) / 2; y: root.lado ? 10px : root.tam - 1px; height: 20px; text: root.nome; font-weight: 700; }
+    Rot { x: root.lado ? root.tam + 8px : (root.width - self.width) / 2; y: root.lado ? 31px : root.tam + 20px; height: 18px; text: root.g.txt; font-size: 12px; color: Tema.fg2; }
+    ta := TouchArea { mouse-cursor: ns-resize; property <length> y0;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) { self.y0 = self.mouse-y; Eq.knob-pega(root.chave); }
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.middle) { Eq.zera(root.chave); }
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) { Editor.texto = Eq.edita(root.chave); Editor.x = root.absolute-position.x + root.tam / 2; Editor.y = root.absolute-position.y + root.tam / 2; Editor.chave = root.chave; }
+            if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) { Eq.solta(); } }
+        moved => { if (self.pressed) { Eq.knob-move((self.y0 - self.mouse-y) / 1px); } }
+        double-clicked => { Eq.zera(root.chave); }
+        scroll-event(e) => { Eq.roda(root.chave, e.delta-y > 0); accept } }
+}
+
+component Risco inherits Rectangle { width: 1px; height: 22px; background: Tema.linha; }
+
+component Modo inherits ComDica {
+    in property <image> icone; in property <bool> on; callback clicado();
+    width: 49px; height: 40px; border-radius: 20px; background: root.on ? Tema.fg : ta.has-hover ? Tema.pilula-hover : transparent;
+    animate background { duration: 250ms; } sobre: ta.has-hover;
+    Ico { source: root.icone; tam: 19px; cor: root.on ? #111111 : Tema.fg2; }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicado(); } }
+}
+
+component Tipo inherits ComDica {
+    in property <image> icone; in property <int> t; 
+    width: 44px; height: 40px; border-radius: 20px; background: Eq.tipo == t ? Tema.fg : ta.has-hover ? Tema.pilula-hover : transparent;
+    animate background { duration: 200ms; } sobre: ta.has-hover; dica-acima: true;
+    Image { source: root.icone; width: 24px; height: 16px; colorize: Eq.tipo == t ? #111111 : ta.has-hover ? Tema.fg : Tema.fg2; }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { Eq.muda-tipo(root.t); } }
+}
+
+export component TelaEq inherits Rectangle {
+    property <length> cw: min(root.width - 80px, 1360px);
+    property <length> x0: (root.width - root.cw) / 2;
+    property <length> ch: root.height - 268px;                   // content height (452 at 720)
+    property <bool> param: Eq.modo == 1;
+    property <bool> mic: Eq.lado == 1;
+    property <length> pd: root.mic ? 270px : 264px;           // right panel
+    property <length> gw: root.cw - 168px - root.pd;                        // chart width
+    property <length> gh: root.ch - (root.param ? 108px : 48px);
+    property <length> gx: root.x0 + 152px;
+    property <length> meio: root.param ? gh / 2 : 32px + (root.ch - 112px) / 2;
+    property <length> passo: root.param ? (gh / 2 - 24px) : (root.ch - 112px) / 2;   // px of 15 dB
+    background: black;
+    changed gw => { Eq.medidas(root.gw, root.ch); }
+    changed ch => { Eq.medidas(root.gw, root.ch); }
+    init => { Eq.medidas(root.gw, root.ch); }
+
+    Azulejo { x: root.x0; y: 60px; tam: 44px; icone: @image-url("icones/eq.svg"); background: root.mic ? Tema.mic-ic : Tema.som-ic; }
+    Rot { x: root.x0 + 58px; y: 63.5px; height: 37px; text: "Equalizador"; font-family: Tema.fonte-d; font-size: 28px; font-weight: 700; letter-spacing: -0.5px; }
+
+    HorizontalLayout { x: root.x0 + root.cw - self.width; y: 65px; height: 34px; width: self.preferred-width; spacing: 6px;
+        for f in Eq.favs: Rectangle { width: tf.preferred-width + 28px; border-radius: 17px; background: f.on ? Eq.cor : tfa.has-hover ? Tema.pilula-hover : Tema.pilula; animate background { duration: 200ms; }
+            tf := Rot { text: f.nome; font-size: 13px; font-weight: 600; color: f.on ? black : Tema.fg; } tfa := TouchArea { mouse-cursor: pointer; clicked => { Eq.fav(f.nome); } } } }
+
+    // top bar
+    if root.mic: Rectangle { x: root.x0; y: 120px; width: 168px; height: 40px; border-radius: 20px; background: tpm.has-hover || Eq.menu ? Tema.pilula-hover : Tema.pilula; animate background { duration: 200ms; }
+        Rot { x: 16px; width: 116px; overflow: elide; text: Eq.preset == "" ? "Preset" : Eq.preset; font-weight: 600; } Ico { x: 138px; source: @image-url("icones/seta-baixo.svg"); tam: 16px; cor: Tema.fg2; }
+        tpm := TouchArea { mouse-cursor: pointer; clicked => { Eq.menu = !Eq.menu; Eq.salvando = false; } } }
+    if !root.mic: Botao { x: root.x0; y: 120px; icone: @image-url("icones/predef.svg"); tam-icone: 16px; texto: "Predefinições"; pad-e: 16px; vao: 8px; fundo: Tema.pilula; cor-icone: Eq.aceso ? Eq.cor : Tema.fg2; dica: "Presets, AutoEQ, troca automática, favoritos e atalhos"; clicado => { Eq.predefinicoes(); } }
+    HorizontalLayout { x: root.x0 + root.cw - self.width - (root.mic ? 286px : 0px); y: 120px; height: 40px; width: self.preferred-width; spacing: 8px;
+        Rectangle { width: 98px; border-radius: 20px; background: Tema.pilula;
+            Modo { x: 0; icone: @image-url("icones/grafico.svg"); on: Eq.modo == 0; dica: "Gráfico: um slider por faixa"; clicado => { Eq.muda-modo(0); } }
+            Modo { x: 49px; icone: @image-url("icones/param.svg"); on: Eq.modo == 1; dica: "Paramétrico: pontos na curva, com frequência e largura"; clicado => { Eq.muda-modo(1); } } }
+        ComDica { width: 40px; border-radius: 20px; background: !Eq.comparavel ? Tema.pilula : Eq.no-b ? Eq.cor : Tema.fg; sobre: tab.has-hover;
+            dica: !Eq.comparavel ? "Ajuste o Equalizador ou Graves e agudos para comparar" : Eq.no-b ? "B · Som original (clique para voltar ao A)" : "A · Seu som (clique para ouvir o B, sem os ajustes)";
+            Rot { text: Eq.no-b ? "B" : "A"; font-size: 15px; font-weight: 700; color: Eq.comparavel ? #111111 : Tema.fg3; }
+            tab := TouchArea { mouse-cursor: pointer; clicked => { if (Eq.comparavel) { Eq.ab(); } } } }
+        Rectangle { width: 13px; Risco { x: 6px; } }
+        Botao { icone: @image-url("icones/mover.svg"); texto: "Mover tudo"; cor: Eq.grupo ? black : Eq.cor; fundo: Eq.grupo ? Eq.cor : Eq.cor.with-alpha(0.16); fundo-hover: Eq.grupo ? Eq.cor : Eq.cor.with-alpha(0.26); dica: "Arrastar um move todos juntos, mantendo a curva. Ctrl+A liga · Esc desliga"; clicado => { Eq.mover-tudo(); } }
+        Botao { icone: @image-url("icones/copia.svg"); texto: "Copiar do " + (root.param ? "Gráfico" : "Paramétrico"); ativo: Eq.copiavel; dica: "Refaz esta EQ igual à do outro modo"; clicado => { Eq.copiar(); } }
+        Rectangle { width: 13px; Risco { x: 6px; } }
+        Botao { icone: @image-url("icones/zerar.svg"); texto: "Zerar"; cor: Tema.perigo; fundo: #ff453a29; fundo-hover: #ff453a42; dica: "Volta tudo a 0 dB"; clicado => { Eq.zerar(); } }
+    }
+
+    // preamp column, chart, scale
+    Rectangle { x: root.x0; y: 172px; width: 96px; height: root.ch; border-radius: 20px; background: Tema.bg; }
+    Fader { x: root.x0; y: 172px; width: 96px; height: root.ch; f: Eq.pre; }
+    for g[i] in ["+15", "0", "−15"]: Rot { x: root.x0 + 112px; y: 172px + root.meio + (i - 1) * root.passo - 8px; width: 32px; height: 16px; horizontal-alignment: right; text: g; font-size: 12px; color: Tema.fg3; }
+    grafico := Rectangle { x: root.gx; y: 172px; width: root.gw; height: root.gh; border-radius: 20px; background: Tema.bg; clip: true;
+        Path { x: 0; y: 0; width: parent.width; height: parent.height; viewbox-width: self.width / 1px; viewbox-height: self.height / 1px; anti-alias: false; commands: Eq.esp-a; fill: #3b9bff29; }
+        Path { x: 0; y: 0; width: parent.width; height: parent.height; viewbox-width: self.width / 1px; viewbox-height: self.height / 1px; anti-alias: false; commands: Eq.esp-d; fill: #ff9f0a47; }
+        Path { x: 0; y: 0; width: parent.width; height: parent.height; viewbox-width: self.width / 1px; viewbox-height: self.height / 1px; commands: Eq.esp-pontos; fill: #f5f5f746; }
+        Rectangle { x: 0; y: root.meio - 0.5px; height: 1px; background: #ffffff24; }
+        Path { x: -1px; y: -1px; width: parent.width + 2px; height: parent.height + 2px; viewbox-width: parent.width / 1px; viewbox-height: parent.height / 1px; commands: Eq.curva; stroke: Eq.cor; stroke-width: 2px; stroke-line-join: round; opacity: Eq.mexendo ? 1 : 0.55; animate opacity { duration: 200ms; } }
+        if Eq.correcao != "": Path { x: 0; y: 0; width: parent.width; height: parent.height; viewbox-width: self.width / 1px; viewbox-height: self.height / 1px; commands: Eq.correcao; stroke: #ffffff66; stroke-width: 1.5px; }
+        if Eq.correcao != "": Rot { x: 16px; y: parent.height - 28px; height: 16px; text: "Correção do fone"; font-size: 12px; color: Tema.fg3; }
+        if root.param: TouchArea { mouse-cursor: crosshair;
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) { Eq.mexendo = true; Eq.curva-pega(self.mouse-x, self.mouse-y); }
+                if (e.kind == PointerEventKind.down && e.button == PointerEventButton.middle) { Eq.curva-meio(self.mouse-x, self.mouse-y); }
+                if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) { Eq.mexendo = false; Eq.solta(); } }
+            moved => { Eq.curva-move(self.mouse-x, self.mouse-y); } }
+        for p in root.param ? Eq.pontos : []: Rectangle { property <length> r: (p.sel ? 13px : 10px) * p.esc; x: p.x - self.r; y: p.y - self.r; width: 2 * self.r; height: 2 * self.r; border-radius: self.r;
+            opacity: (p.ligado ? 1 : 0.4) * p.esc; background: p.sel || (Eq.grupo && p.ligado && !p.passa) ? Eq.cor : #8a8a92; border-width: 1px; border-color: Tema.bg;
+            Rot { text: p.num; font-size: 12px; font-weight: 700; color: #111111; } }
+        if Eq.dica-txt != "": Rectangle { x: Eq.dica-x - 76px; y: Eq.dica-y; width: 152px; height: 28px; border-radius: 14px; background: Tema.pilula-hover; Rot { text: Eq.dica-txt; font-size: 13px; font-weight: 600; } }
+    }
+    if !root.param: Rectangle { x: root.gx; y: 172px; width: root.gw; height: root.ch;
+        for f[i] in Eq.faixas: Fader { x: i * root.gw / 10; y: 0; width: root.gw / 10; height: root.ch; f: f; no-grupo: Eq.grupo; } }
+    if root.param: Rectangle { x: root.gx; y: 172px; width: root.gw; height: root.ch;
+        for f[i] in [{ n: "100", v: 0.23299 }, { n: "1k", v: 0.56632 }, { n: "10k", v: 0.89966 }]: Rot { x: 22px + f.v * (root.gw - 44px) - self.width / 2; y: root.gh + 4px; height: 16px; text: f.n; font-size: 12px; color: Tema.fg3; }
+        Rectangle { y: root.ch - 76px; height: 76px; border-radius: 20px; background: Tema.bg;
+            if !Eq.tem-banda: Rot { text: "Clique para criar um ponto"; color: Tema.fg2; }
+            if Eq.tem-banda: HorizontalLayout { padding-left: 16px; padding-right: 16px; alignment: space-between;
+                VerticalLayout { alignment: center; HorizontalLayout { opacity: Eq.banda-ligada ? 1 : 0.35;
+                    Tipo { t: 0; icone: @image-url("icones/f-pico.svg"); dica: "Pico"; } Tipo { t: 1; icone: @image-url("icones/f-grave.svg"); dica: "Prat. grave"; } Tipo { t: 2; icone: @image-url("icones/f-agudo.svg"); dica: "Prat. aguda"; }
+                    Tipo { t: 3; icone: @image-url("icones/f-pb.svg"); dica: "Passa-baixa"; } Tipo { t: 4; icone: @image-url("icones/f-pa.svg"); dica: "Passa-alta"; } } }
+                VerticalLayout { alignment: center; Girador { opacity: Eq.banda-ligada ? 1 : 0.35; lado: true; tam: 60px; g: Eq.b-ganho; nome: "Ganho"; chave: "b.g"; } }
+                VerticalLayout { alignment: center; Girador { opacity: Eq.banda-ligada ? 1 : 0.35; lado: true; tam: 60px; g: Eq.b-freq; nome: "Frequência"; chave: "b.f"; } }
+                VerticalLayout { alignment: center; Girador { opacity: Eq.banda-ligada ? 1 : 0.35; lado: true; tam: 60px; g: Eq.b-larg; nome: "Largura"; chave: "b.q"; } }
+                VerticalLayout { alignment: center; Interruptor { ligado: Eq.banda-ligada; cor: Eq.cor; clicado => { Eq.liga-banda(); } } }
+                VerticalLayout { alignment: center; lx := ComDica { width: 40px; height: 40px; border-radius: 20px; background: tl.has-hover ? #ff453a2e : transparent; sobre: tl.has-hover; dica-acima: true; dica: "Excluir esta banda (Delete)";
+                    Ico { source: @image-url("icones/lixo.svg"); tam: 20px; cor: tl.has-hover ? Tema.perigo : Tema.fg2; } tl := TouchArea { mouse-cursor: pointer; clicked => { Eq.apaga-banda(); } } } }
+            } } }
+
+    if root.mic: Rectangle { x: root.x0 + root.cw - 270px; y: 120px; width: 270px; height: 40px; border-radius: 20px; background: Tema.pilula;
+        Rectangle { x: Eq.aba * 135px; width: 135px; border-radius: 20px; background: Tema.fg; animate x { duration: 250ms; easing: Tema.curva; } }
+        for t[i] in ["Tom", "Voz"]: Rectangle { x: i * 135px; width: 135px; Rot { text: t; font-weight: 600; color: Eq.aba == i ? #111111 : Tema.fg2; } TouchArea { mouse-cursor: pointer; clicked => { Eq.aba = i; } } } }
+    if root.mic && Eq.aba == 1: Rectangle { x: root.x0 + root.cw - 270px; y: 172px; width: 270px; height: root.ch; border-radius: 20px; background: Tema.bg;
+        Rot { x: 16px; y: 16px; height: 21px; text: "Ferramentas de voz"; font-size: 16px; font-weight: 600; }
+        ComDica { x: 16px; y: 49px; width: 238px; height: 48px; sobre: tcg.has-hover; dica: "Tira zumbido e batida na mesa"; Rot { x: 0; text: "Cortar graves"; } tcg := TouchArea { clicked => { Eq.muda-corte(); } } Interruptor { x: 194px; ligado: Eq.corte; cor: Eq.cor; clicado => { Eq.muda-corte(); } } Rectangle { y: 47px; height: 1px; background: Tema.linha; } }
+        ComDica { x: 16px; y: 97px; width: 238px; height: 48px; sobre: tss.has-hover; dica: "Suaviza o S chiado"; tss := TouchArea { } Rot { x: 0; text: "Suavizar o \"S\""; }
+            Deslizante { x: 107px; width: 120px; v: Eq.sss; cor: Eq.cor; mudou(v) => { Eq.muda-sss(v); } } } }
+    // bass, treble, limit
+    if !root.mic || Eq.aba == 0: Rectangle { x: root.x0 + root.cw - root.pd; y: 172px; width: root.pd; height: root.ch; border-radius: 20px; background: Tema.bg;
+        property <length> tk: clamp(root.ch / 2 - 92px, 72px, 104px);
+        property <length> mh: (root.ch - 33px) / 2;
+        Girador { x: root.pd / 2 - (root.mic ? 59.5px : 58px) - self.width / 2; y: 16px + (parent.mh - self.height) / 2; tam: parent.tk; g: Eq.graves; nome: "Graves"; chave: "bass"; }
+        Girador { x: root.pd / 2 + (root.mic ? 59.5px : 58px) - self.width / 2; y: 16px + (parent.mh - self.height) / 2; tam: parent.tk; g: Eq.agudos; nome: "Agudos"; chave: "treble"; }
+        Rectangle { x: 16px; width: root.pd - 32px; y: 16px + parent.mh; height: 1px; background: #2c2c30; }
+        Girador { x: root.pd / 2 - self.width / 2; y: 17px + parent.mh + (parent.mh - self.height) / 2; tam: parent.tk; g: Eq.limite; nome: "Limite"; chave: "teto"; }
+    }
+    // mic presets: list over the screen, with "save" at the end
+    if Eq.menu: TouchArea { clicked => { Eq.menu = false; } }
+    if Eq.menu: Rectangle { x: root.x0; y: 168px; width: 250px; height: min(root.height - 256px, Eq.presets.length * 40px + 61px); border-radius: 16px; background: #222225; border-width: 1px; border-color: #38383d; drop-shadow-blur: 40px; drop-shadow-offset-y: 14px; drop-shadow-color: #0000008c; clip: true;
+        property <float> op: 0; init => { self.op = 1; } opacity: self.op; animate op { duration: 150ms; }
+        Flickable { x: 6px; y: 6px; width: parent.width - 12px; height: parent.height - 59px; content-height: Eq.presets.length * 40px;
+            for p[i] in Eq.presets: ln := Rectangle { x: 0; y: i * 40px; width: 238px; height: 40px; border-radius: 10px; property <bool> sobre-x; background: tn.has-hover || self.sobre-x ? #ffffff14 : transparent;
+                Rot { x: 12px; width: 180px; overflow: elide; text: p.nome; font-weight: p.on ? 600 : 400; color: p.on ? Eq.cor : Tema.fg; } tn := TouchArea { mouse-cursor: pointer; clicked => { Eq.usa(p.nome); Eq.menu = false; } }
+                if p.meu: Rectangle { x: 202px; width: 32px; height: 32px; border-radius: 16px; background: tx2.has-hover ? Tema.controle : transparent; Ico { source: @image-url("icones/p-fecha.svg"); tam: 13px; cor: tx2.has-hover ? Tema.perigo : Tema.fg3; } tx2 := TouchArea { mouse-cursor: pointer; changed has-hover => { ln.sobre-x = self.has-hover; } clicked => { Eq.tira(p.nome); } } } } }
+        Rectangle { x: 6px; y: parent.height - 52px; width: parent.width - 12px; height: 1px; background: #38383d; }
+        if !Eq.salvando: Rectangle { x: 6px; y: parent.height - 46px; width: parent.width - 12px; height: 40px; border-radius: 10px; background: tsv.has-hover ? #ffffff14 : transparent; Rot { x: 12px; text: "Salvar como preset…"; color: Eq.cor; } tsv := TouchArea { mouse-cursor: pointer; clicked => { Eq.salvando = true; } } }
+        if Eq.salvando: Rectangle { x: 10px; y: parent.height - 43px; width: parent.width - 20px; height: 34px; border-radius: 8px; border-width: 1.5px; border-color: Eq.erro-nome != "" ? Tema.perigo : Eq.cor; background: Tema.controle;
+            if cn.text == "": Rot { x: 12px; text: Eq.erro-nome != "" ? Eq.erro-nome : "Nome do preset"; font-size: 13px; color: Tema.fg3; }
+            cn := TextInput { x: 12px; width: parent.width - 24px; vertical-alignment: center; font-family: Tema.fonte-p; font-size: 13px; font-weight: 600; color: Tema.fg; single-line: true; init => { self.focus(); }
+                edited => { if (self.text.character-count > 24) { self.undo(); } } accepted => { if (Eq.salva(self.text)) { Eq.menu = false; Eq.salvando = false; } } key-pressed(e) => { if (e.text == Key.Escape) { Eq.salvando = false; return accept; } reject } } } }
+}

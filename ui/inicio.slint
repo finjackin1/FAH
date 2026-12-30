@@ -1,0 +1,104 @@
+// Início (one side at a time: Som 3D or Cancelar ruído) and the detail screen of Cancelar ruído. Texts and drawings come from src/inicio.rs.
+import { Tema } from "tema.slint";
+import { Ico, Azulejo, Rot, Interruptor, Nav, Linha } from "componentes.slint";
+
+export global Ini {
+    in property <int> lado;                 // 0 sound, 1 mic (= Nav.ini)
+    in property <bool> ligado;
+    in property <string> nome; in property <string> linha;
+    in property <string> etiqueta; in property <string> aparelho; in property <string> sub; in property <bool> erro;
+    in property <string> botao; in property <bool> botao-forte; in property <int> botao-ic;   // 1 headphones, 2 mic
+    in property <string> base; in property <string> mais; in property <string> picos; in property <string> pontos;
+    in property <float> silencio; in property <float> luz;
+    callback medidas(length, length); callback chave(); callback abre(); callback aperta();
+    // Cancelar ruído, live
+    in property <string> onda-a; in property <string> onda-d; in property <string> menos;
+    in property <string> ambiente; in property <string> volume; in property <string> tosses;
+    in-out property <length> onda-w: 1000px; in-out property <length> onda-h: 100px;
+    callback tecla-mudo(); callback volta();
+}
+
+component Barras inherits Path { x: 0; y: 0; viewbox-width: self.width / 1px; viewbox-height: self.height / 1px; }
+component Heroi inherits Rectangle {
+    init => { Ini.medidas(area.width, area.height - 30px); }
+    property <bool> mic: Ini.lado == 1;
+    property <color> cor: root.mic ? Tema.mic : Tema.som;
+    property <float> apaga: Ini.ligado ? 1 : 0.38;
+    animate apaga { duration: 300ms; }
+    hero := Rectangle { x: 48px; y: 64px; width: root.width - 96px; height: root.height - 152px; border-radius: 24px; clip: true;
+        background: Ini.ligado ? Tema.bg1 : #101012; border-width: Ini.ligado ? 1.5px : 1px; border-color: Ini.ligado ? root.cor : Tema.linha;
+        animate background, border-color { duration: 300ms; }
+        // light from below: one wide disc
+        Rectangle { property <length> d: parent.width * 1.2; x: (parent.width - self.width) / 2; y: parent.height - self.height / 2; width: self.d; height: parent.height * 1.2;
+            // the glow is smoothed together with the bars: an animation here redrew the window at the full rate of the monitor
+            property <float> aceso: Ini.ligado ? 1 : 0; animate aceso { duration: 180ms; } opacity: Ini.luz * self.aceso;
+            background: @radial-gradient(circle, root.cor.with-alpha(0.13) 0%, root.cor.with-alpha(0) 45%); }
+        Ico { x: 32px; y: 36px; tam: 48px; source: root.mic ? @image-url("icones/ruido.svg") : @image-url("icones/d3.svg"); cor: Ini.ligado ? root.cor : Tema.fg3; opacity: root.apaga; }
+        Rot { x: 96px; y: 24px; height: 48px; text: Ini.nome; font-family: Tema.fonte-d; font-size: 40px; font-weight: 600; letter-spacing: -0.8px; opacity: root.apaga; }
+        Rot { x: 96px; y: 72px; height: 24px; text: Ini.linha; font-size: 16px; letter-spacing: 0px; color: Tema.fg2; opacity: root.apaga; }
+        // only noise cancelling has a screen of its own
+        if root.mic: TouchArea { x: 32px; y: 24px; width: 420px; height: 72px; mouse-cursor: pointer; clicked => { Ini.abre(); } }
+        if Ini.botao != "": Rectangle { x: hero.width - 108px - self.width; y: 38px; height: 44px; width: bl.preferred-width; border-radius: 22px; opacity: root.apaga;
+            background: Ini.botao-forte ? Tema.fg : tb.has-hover ? Tema.controle-forte : Tema.controle; animate background { duration: 200ms; }
+            bl := HorizontalLayout { padding-left: 20px; padding-right: 20px; spacing: 8px;
+                if Ini.botao-ic > 0: VerticalLayout { alignment: center; Ico { source: Ini.botao-ic == 1 ? @image-url("icones/fone.svg") : @image-url("icones/mic.svg"); tam: 22px; cor: Ini.botao-forte ? #111111 : Tema.fg; } }
+                Rot { text: Ini.botao; font-size: 15px; font-weight: 600; color: Ini.botao-forte ? #111111 : Tema.fg; } }
+            tb := TouchArea { mouse-cursor: pointer; clicked => { Ini.aperta(); } } }
+        Interruptor { x: hero.width - 84px; y: 46px; larg: 52px; ligado: Ini.ligado; cor: root.cor; clicado => { Ini.chave(); } }
+
+        Rot { x: 32px; y: 139px; height: 20px; text: Ini.etiqueta; color: Tema.fg3; opacity: root.apaga; }
+        Rot { x: 32px; y: 166px; height: 40px; width: parent.width - 330px; overflow: elide; text: Ini.aparelho; font-family: Tema.fonte-d; font-size: 32px; font-weight: 600; letter-spacing: -0.5px; opacity: root.apaga; }
+        Rot { x: 32px; y: 207px; height: 24px; width: parent.width - 64px; overflow: elide; text: Ini.sub; font-size: 16px; letter-spacing: 0px; color: Ini.erro ? #ffb4a8 : Tema.fg2; opacity: root.apaga; }
+        leg := HorizontalLayout { x: hero.width - self.preferred-width - 32px; y: 142px; height: 20px; width: self.preferred-width; spacing: 20px;
+            for l in root.mic ? [{ t: "Voz", c: Tema.mic }, { t: "Ruído tirado", c: Tema.nc }] : [{ t: "Original", c: Tema.mic }, { t: "Do equalizador", c: Tema.som }]:
+                HorizontalLayout { spacing: 8px; if Ini.ligado || !root.mic || l.c != Tema.nc: VerticalLayout { alignment: center; Rectangle { width: 10px; height: 10px; border-radius: 3px; background: l.c; } }
+                    if Ini.ligado || !root.mic || l.c != Tema.nc: Rot { text: l.t; color: Tema.fg3; } } }
+
+        area := Rectangle { x: 32px; y: 248px; width: parent.width - 64px; height: parent.height - 248px;
+            changed width => { Ini.medidas(self.width, self.height - 30px); } changed height => { Ini.medidas(self.width, self.height - 30px); }
+            property <length> ha: self.height - 30px;
+            Barras { width: parent.width; height: parent.ha; anti-alias: false; commands: Ini.base; fill: Tema.mic; opacity: 0.9 * (1 - Ini.silencio); }
+            Barras { width: parent.width; height: parent.ha; anti-alias: false; commands: Ini.mais; fill: root.mic ? Tema.nc : Tema.som; opacity: (root.mic ? 0.675 : 0.9) * (1 - Ini.silencio); }
+            Barras { width: parent.width; height: parent.ha; anti-alias: false; commands: Ini.picos; fill: Tema.fg2; opacity: 0.8 * (1 - Ini.silencio); }
+            Barras { width: parent.width; height: parent.ha; commands: Ini.pontos; fill: Tema.fg3; opacity: 0.55 * Ini.silencio; }
+            for e in [{ t: "Graves", p: 0.2 }, { t: "Médios", p: 0.57 }, { t: "Agudos", p: 0.88 }]: Rot { x: e.p * area.width - self.width / 2; y: area.height - 23px; height: 16px; text: e.t; color: Tema.fg3; } }
+    }
+}
+
+export component TelaInicio inherits Rectangle {
+    background: Tema.bg;
+    if Ini.lado == 0: Heroi { width: 100%; height: 100%; }
+    if Ini.lado == 1: Heroi { width: 100%; height: 100%; }
+}
+
+component Painel inherits Rectangle { background: Tema.bg2; border-radius: 16px; in property <string> titulo;
+    Rot { x: 20px; y: 18px; height: 17px; text: root.titulo; font-size: 13px; font-weight: 600; letter-spacing: 0.4px; color: Tema.fg2; } }
+
+component Onda inherits Rectangle { in property <string> t; in property <string> d; in property <string> o; in property <color> cor;
+    Rot { x: 0; y: 0; height: 16px; text: root.t; font-size: 12px; color: Tema.fg2; } Rot { x: parent.width - self.width; y: 0; height: 16px; text: root.d; font-size: 12px; color: Tema.fg2; }
+    Rectangle { y: 24px; height: parent.height - 24px; border-radius: 12px; background: Tema.bg1;
+        Path { x: 10px; y: 10px; width: parent.width - 20px; height: parent.height - 20px; viewbox-width: self.width / 1px; viewbox-height: self.height / 1px; init => { Ini.onda-w = self.width; Ini.onda-h = self.height; } changed width => { Ini.onda-w = self.width; } changed height => { Ini.onda-h = self.height; } commands: root.o; fill: root.cor; } } }
+
+export component TelaRuido inherits Rectangle {
+    background: Tema.bg;
+    property <length> w: root.width - 80px;
+    property <length> h1: (root.height - 226px) * 0.472; property <length> y2: 144px + root.h1; property <length> h2: root.height - 96px - root.y2;
+    Rectangle { x: 40px; y: 67px; width: 40px; height: 40px; border-radius: 20px; background: tv.has-hover ? Tema.controle : transparent; Ico { x: 7px; source: @image-url("icones/volta.svg"); tam: 26px; cor: Tema.mic; } tv := TouchArea { mouse-cursor: pointer; clicked => { Ini.volta(); } } }
+    Azulejo { x: 94px; y: 65px; tam: 44px; icone: @image-url("icones/ruido.svg"); background: Tema.mic-ic; }
+    Rot { x: 152px; y: 60px; height: 37px; text: "Cancelar ruído"; font-family: Tema.fonte-d; font-size: 28px; font-weight: 700; letter-spacing: -0.5px; }
+    Rot { x: 152px; y: 97px; height: 17px; text: "Tira barulho, eco e tosse e acerta o volume da voz. Risada passa."; font-size: 13px; color: Tema.fg2; }
+    Interruptor { x: root.width - 84px; y: 75px; ligado: Ini.ligado; cor: Tema.mic; clicado => { Ini.chave(); } }
+    Painel { x: 40px; y: 130px; width: root.w; height: root.h1; titulo: "ANTES E DEPOIS (AO VIVO)";
+        Rot { x: parent.width - self.width - 20px; y: 18px; height: 17px; text: Ini.menos; font-size: 13px; font-weight: 600; color: Tema.mic; }
+        Onda { x: 20px; y: 47px; width: (parent.width - 56px) / 2; height: parent.height - 65px; t: "Entrada do microfone"; d: "com ruído"; o: Ini.onda-a; cor: #8a8a8d; }
+        Onda { x: 36px + self.width; y: 47px; width: (parent.width - 56px) / 2; height: parent.height - 65px; t: "O que os outros ouvem"; d: "limpo"; o: Ini.onda-d; cor: Tema.mic; } }
+    Painel { x: 40px; y: root.y2; width: (root.w - 16px) / 2; height: root.h2; titulo: "AJUSTE AUTOMÁTICO";
+        for l[i] in [{ a: "Ambiente", b: Ini.ambiente }, { a: "Volume da voz", b: Ini.volume }, { a: "Tosses cortadas · risadas", b: Ini.tosses }]: Rectangle { x: 20px; y: 47px + i * 35px; width: parent.width - 40px; height: 35px;
+            Rot { x: 0; text: l.a; font-size: 13px; } Rot { x: parent.width - self.width; text: l.b; font-size: 13px; }
+            if i < 2: Rectangle { y: 34px; height: 1px; background: Tema.linha; } } }
+    Painel { x: 56px + (root.w - 16px) / 2; y: root.y2; width: (root.w - 16px) / 2; height: root.h2; titulo: "SEMPRE LIGADO";
+        for l[i] in ["Tira ventilador, teclado, cliques e barulho de fundo.", "Abafa o microfone quando você para de falar.", "Corta tosse, espirro, pigarro e fungada, inclusive no meio da fala.", "Deixa a sua risada passar inteira.", "Tira o eco da sala.", "Deixa a voz no volume certo, sem estourar."]:
+            Rectangle { x: 20px; y: 47px + i * 27.2px; width: parent.width - 40px; height: 18px; Rectangle { x: 0; y: 7px; width: 6px; height: 6px; border-radius: 3px; background: Tema.mic; } Rot { x: 16px; height: 18px; text: l; font-size: 13px; color: Tema.fg2; } }
+        nt := Rot { x: 20px; y: 211px; height: 17px; text: "Para ficar mudo na hora, segure uma tecla."; font-size: 12px; color: Tema.fg2; }
+        Rot { x: 24px + nt.preferred-width; y: 211px; height: 17px; text: "Escolher a tecla"; font-size: 13px; font-weight: 600; color: Tema.mic; TouchArea { mouse-cursor: pointer; clicked => { Ini.tecla-mudo(); } } } }
+}

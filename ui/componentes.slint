@@ -1,0 +1,270 @@
+// Reusable pieces: icon, colored tile, pill button, knob, tooltip, value box, title bar, dock.
+import { Tema } from "tema.slint";
+
+export component Ico inherits Image {
+    in property <color> cor: Tema.fg;
+    in property <length> tam: 24px;
+    width: tam; height: tam;
+    colorize: cor;
+    image-fit: contain;
+}
+
+export component Azulejo inherits Rectangle {
+    in property <image> icone;
+    in property <length> tam: 30px;
+    width: tam; height: tam;
+    border-radius: tam * 0.22;
+    Ico { source: root.icone; tam: root.tam * 0.55; cor: white; }
+}
+
+// Text of one line centered on a fixed box
+export component Rot inherits Text {
+    font-family: self.font-size <= 13px ? Tema.fonte-p : Tema.fonte;
+    letter-spacing: -0.1px;
+    color: Tema.fg;
+    font-size: 14px;
+    vertical-alignment: center;
+}
+
+// Tip shown over everything (drawn once by the window)
+export global Dica {
+    in-out property <string> texto;
+    in-out property <length> x;
+    in-out property <length> y;
+    in-out property <bool> acima;
+}
+
+export component ComDica inherits Rectangle {
+    in property <string> dica;
+    in property <bool> dica-acima;
+    in property <bool> sobre;
+    t := Timer {
+        interval: 600ms; running: root.sobre && root.dica != "";
+        triggered => { t.running = false; Dica.texto = root.dica; Dica.acima = root.dica-acima;
+            Dica.x = root.absolute-position.x + root.width / 2; Dica.y = root.absolute-position.y + (root.dica-acima ? 0px : root.height); }
+    }
+    changed sobre => { if (!root.sobre && Dica.texto == root.dica) { Dica.texto = ""; } if (root.sobre) { t.running = true; } }
+}
+
+export component Botao inherits ComDica {
+    in property <image> icone;
+    in property <bool> tem-icone: true;
+    in property <length> tam-icone: 18px;
+    in property <string> texto;
+    in property <color> cor: Tema.fg;
+    in property <color> cor-icone: cor;
+    in property <color> fundo: transparent;
+    in property <color> fundo-hover: Tema.pilula-hover;
+    in property <length> pad-e: 12px;
+    in property <length> pad-d: 16px;
+    in property <length> vao: 7px;
+    in property <bool> ativo: true;
+    callback clicado();
+    height: 40px;
+    width: lay.preferred-width;
+    border-radius: self.height / 2;
+    background: ta.has-hover && root.ativo ? root.fundo-hover : root.fundo;
+    animate background { duration: 200ms; }
+    opacity: root.ativo ? 1 : 0.4;
+    sobre: ta.has-hover;
+    lay := HorizontalLayout {
+        padding-left: root.pad-e; padding-right: root.pad-d; spacing: root.vao;
+        if root.tem-icone: VerticalLayout { alignment: center; Ico { source: root.icone; tam: root.tam-icone; cor: root.cor-icone; } }
+        if root.texto != "": Rot { text: root.texto; color: root.cor; font-weight: 600; letter-spacing: 0px; }
+    }
+    ta := TouchArea { clicked => { if (root.ativo) { root.clicado(); } } mouse-cursor: root.ativo ? pointer : default; }
+}
+
+// Round button with one icon (mute, info, bypass)
+export component Redondo inherits ComDica {
+    in property <image> icone;
+    in property <length> tam: 32px;
+    in property <length> tam-icone: 15px;
+    in property <color> cor: Tema.fg2;
+    in property <color> fundo: Tema.controle;
+    callback clicado();
+    width: tam; height: tam; border-radius: tam / 2;
+    background: root.fundo;
+    sobre: ta.has-hover;
+    Ico { source: root.icone; tam: root.tam-icone; cor: ta.has-hover ? Tema.fg : root.cor; }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicado(); } }
+}
+
+// Knob. n = value 0..1, z = where the arc grows from. Drawn in a 70x70 box like the web one.
+export component Knob inherits Rectangle {
+    in property <float> n;
+    in property <float> zn;
+    in property <color> cor: Tema.som;
+    in property <length> tam: 104px;
+    width: tam; height: tam;
+    property <angle> a: (-135.22 + root.n * 270.44) * 1deg;
+    property <angle> i: (-135.22 + root.zn * 270.44) * 1deg;
+    property <float> k: tam / 70px;
+    Path {
+        x: -2px * root.k; y: self.x; width: parent.width + 4px * root.k; height: self.width; viewbox-width: 70; viewbox-height: 70;
+        stroke: #2c2c30; stroke-width: 4px * root.k; stroke-line-cap: round;
+        MoveTo { x: 35 + 31 * sin(-135.22deg); y: 35 - 31 * cos(135.22deg); }
+        ArcTo { x: 35 + 31 * sin(135.22deg); y: 35 - 31 * cos(135.22deg); radius-x: 31; radius-y: 31; large-arc: true; sweep: true; }
+    }
+    if abs(root.n - root.zn) > 0.002: Path {
+        x: -2px * root.k; y: self.x; width: parent.width + 4px * root.k; height: self.width; viewbox-width: 70; viewbox-height: 70;
+        stroke: root.cor; stroke-width: 4px * root.k; stroke-line-cap: round;
+        MoveTo { x: 35 + 31 * sin(root.i); y: 35 - 31 * cos(root.i); }
+        ArcTo { x: 35 + 31 * sin(root.a); y: 35 - 31 * cos(root.a); radius-x: 31; radius-y: 31; large-arc: abs(root.n - root.zn) * 270.44 > 180; sweep: root.n > root.zn; }
+    }
+    Rectangle { width: 50.6px * root.k; height: self.width; border-radius: self.width / 2; background: #202023; border-width: 1.6px * root.k; border-color: #48484e; }
+    Path {
+        x: -1.8px * root.k; y: self.x; width: parent.width + 3.6px * root.k; height: self.width; viewbox-width: 70; viewbox-height: 70;
+        stroke: #d8d8dc; stroke-width: 3.6px * root.k; stroke-line-cap: round;
+        MoveTo { x: 35 + 18.7 * sin(root.a); y: 35 - 18.7 * cos(root.a); }
+        LineTo { x: 35 + 13.8 * sin(root.a); y: 35 - 13.8 * cos(root.a); }
+    }
+}
+
+export component Interruptor inherits Rectangle {
+    in property <bool> ligado;
+    in property <color> cor: Tema.som;
+    in property <length> larg: 44px;
+    callback clicado();
+    width: root.larg; height: root.larg == 44px ? 24px : 28px; border-radius: self.height / 2;
+    background: root.ligado ? root.cor : transparent;
+    border-width: root.ligado ? 0px : 1.5px; border-color: Tema.fg3;
+    animate background { duration: 250ms; }
+    Rectangle { x: root.ligado ? root.width - root.height + 4px : 4px; y: 4px; width: root.height - 8px; height: self.width; border-radius: self.width / 2; background: root.ligado ? #111111 : Tema.fg2;
+        animate x { duration: 250ms; easing: Tema.curva; } }
+    TouchArea { y: -8px; height: parent.height + 16px; mouse-cursor: pointer; clicked => { root.clicado(); } }
+}
+
+// Horizontal volume slider (popovers)
+export component Deslizante inherits Rectangle {
+    in property <float> v;      // 0..100
+    in property <float> nivel;  // 0..1
+    in property <color> cor: Tema.som;
+    callback mudou(float);
+    height: 24px;
+    Rectangle { y: 10px; height: 4px; border-radius: 2px; background: Tema.controle-forte;
+        Rectangle { x: 0; width: parent.width * root.nivel; border-radius: 2px; background: #ffffff26; }
+        Rectangle { x: 0; width: parent.width * root.v / 100; border-radius: 2px; background: root.cor; } }
+    Rectangle { x: parent.width * root.v / 100 - 11px; y: 1px; width: 22px; height: 22px; border-radius: 11px; background: white; drop-shadow-blur: 6px; drop-shadow-offset-y: 2px; drop-shadow-color: #00000059; }
+    ta := TouchArea {
+        function vai() { root.mudou(clamp(self.mouse-x / self.width * 100, 0, 100)); }
+        pointer-event(e) => { if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) { self.vai(); } }
+        moved => { self.vai(); }
+        scroll-event(e) => { root.mudou(clamp(root.v + (e.delta-y > 0 ? 2 : -2), 0, 100)); accept }
+    }
+}
+
+// Right-click value box
+export global Editor {
+    in-out property <string> chave;     // "" = closed
+    in-out property <string> texto;
+    in-out property <length> x;
+    in-out property <length> y;
+    callback aplica(string, string);
+}
+export component CaixaValor inherits Rectangle {
+    TouchArea { pointer-event(e) => { if (e.kind == PointerEventKind.down) { Editor.chave = ""; } } }
+    Rectangle {
+        x: clamp(Editor.x - self.width / 2, 8px, root.width - self.width - 8px); y: clamp(Editor.y - self.height / 2, 48px, root.height - self.height - 8px);
+        width: 122px; height: 44px; border-radius: 10px; background: Tema.bg3;
+        drop-shadow-blur: 40px; drop-shadow-offset-y: 12px; drop-shadow-color: #00000099;
+        Rectangle { x: 6px; y: 6px; width: 110px; height: 32px; border-radius: 8px; border-width: 1.5px; border-color: Tema.som; background: Tema.controle;
+            campo := TextInput { x: 10px; width: parent.width - 20px; vertical-alignment: center; font-family: Tema.fonte; font-size: 13px; font-weight: 600; color: Tema.fg; single-line: true; text: Editor.texto;
+                init => { self.focus(); self.select-all(); }
+                accepted => { Editor.aplica(Editor.chave, self.text); Editor.chave = ""; }
+                key-pressed(e) => { if (e.text == Key.Escape) { Editor.chave = ""; return accept; } reject } } }
+        TouchArea { x: 0; width: 6px; }
+    }
+}
+
+export global Moldura {
+    callback arrasta(); callback minimiza(); callback maximiza(); callback esconde(); callback sai();
+    callback troca-tamanho();
+    in-out property <bool> maximizada;
+}
+
+component Celula inherits ComDica {
+    in property <image> icone;
+    in property <color> enche: #C42B1C;
+    callback clicado(); callback segurado();
+    property <bool> segura: ta.pressed;
+    height: 40px; clip: true; sobre: ta.has-hover && !ta.pressed;
+    Rectangle { width: root.segura ? 100% : 0%; height: root.segura ? 100% : 0%; background: root.enche; opacity: root.segura ? 1 : 0;
+        animate width, height { duration: root.segura ? 1s : 0ms; } }
+    Ico { source: root.icone; tam: 16px; cor: root.segura ? white : ta.has-hover ? Tema.fg : Tema.fg2; }
+    property <bool> feito;
+    tm := Timer { interval: 1250ms; running: root.segura; triggered => { tm.running = false; root.feito = true; root.segurado(); } }
+    ta := TouchArea { pointer-event(e) => { if (e.kind == PointerEventKind.down) { root.feito = false; tm.running = true; } } clicked => { if (!root.feito) { root.clicado(); } } }
+}
+
+export component Barra inherits Rectangle {
+    height: 40px;
+    TouchArea { width: parent.width - 108px; x: 0; pointer-event(e) => { if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) { Moldura.arrasta(); } } double-clicked => { Moldura.maximiza(); } }
+    Rot { x: 16px; text: "FAH"; font-size: 12px; font-weight: 600; letter-spacing: 0.4px; color: Tema.fg2; height: 40px; }
+    Celula { x: parent.width - 108px; width: 34px; icone: @image-url("icones/b-min.svg"); dica: "MINIMIZAR\nEsconde na barra de tarefas"; clicado => { Moldura.minimiza(); } segurado => { } enche: transparent; }
+    Celula { x: parent.width - 74px; width: 34px; icone: Moldura.maximizada ? @image-url("icones/b-rest.svg") : @image-url("icones/b-max.svg"); enche: Tema.mic; dica: "MAXIMIZAR\nSegure 1 s: troca o tamanho"; clicado => { Moldura.maximiza(); } segurado => { Moldura.troca-tamanho(); } }
+    Celula { x: parent.width - 40px; width: 40px; icone: @image-url("icones/b-fechar.svg"); dica: "FECHAR\nSegure 1 s: sai do FAH"; clicado => { Moldura.esconde(); } segurado => { Moldura.sai(); } }
+}
+
+// Where the window is, and the notice on top
+export global Nav {
+    in-out property <string> tela: "inicio";      // inicio, ruido, eq, mixer, config
+    in property <int> ini; in property <int> eqs;   // side of each screen: 0 sound, 1 mic
+    in property <bool> efeito; in property <bool> eq-lig;
+    in property <string> recado;
+    in property <string> sai; in property <int> dir: 1; in property <bool> fase;   // screen sliding out, side the new one comes from (1 right), changes at each slide
+    in property <bool> vira;                      // card turning: true = closing, the side changes when it is edge-on
+    in property <string> aquece;                  // screen drawn once behind Início, see App::aquecer
+    callback aba(string); callback mudou();
+    pure callback tracejado(length, length, length) -> string;   // dashed frame: width, height, radius
+}
+
+component Aba inherits Rectangle {
+    in property <image> icone; in property <string> nome;
+    in property <bool> aberta; in property <bool> acesa; in property <color> cor: Tema.som; in property <bool> tinta;
+    callback clicado();
+    width: 112px; height: 72px;
+    background: ta.has-hover ? Tema.bg2 : transparent;
+    animate background { duration: 200ms; }
+    property <color> c: root.aberta || root.acesa ? root.cor : ta.has-hover ? Tema.fg : root.tinta ? root.cor.mix(#8e8e91, 55%) : Tema.fg3;
+    Rectangle { x: (parent.width - self.width) / 2; y: -1px; height: 3px; width: root.aberta ? 56px : 0px; border-bottom-left-radius: 3px; border-bottom-right-radius: 3px; background: root.cor; animate width { duration: 300ms; easing: Tema.curva; } }
+    Ico { y: 14px; source: root.icone; cor: root.c; }
+    Rot { y: 42px; height: 16px; text: root.nome; font-size: 12px; color: root.c; }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicado(); } }
+}
+
+export component Dock inherits Rectangle {
+    height: 72px; background: Tema.bg1;
+    Rectangle { y: 0; height: 1px; background: Tema.linha; }
+    HorizontalLayout { y: 1px; height: 71px; x: (parent.width - self.width) / 2; width: 472px; spacing: 8px;
+        Aba { icone: Nav.ini == 1 ? @image-url("icones/ruido.svg") : @image-url("icones/d3.svg"); nome: Nav.ini == 1 ? "Cancelar ruído" : "Som 3D"; cor: Nav.ini == 1 ? Tema.mic : Tema.som; tinta: true; acesa: Nav.efeito; aberta: Nav.tela == "inicio"; clicado => { Nav.aba("inicio"); } }
+        Aba { icone: @image-url("icones/eq.svg"); nome: "Equalizador"; cor: Nav.eqs == 1 ? Tema.mic : Tema.som; tinta: true; acesa: Nav.eq-lig; aberta: Nav.tela == "eq"; clicado => { Nav.aba("eq"); } }
+        Aba { icone: @image-url("icones/mix.svg"); nome: "Mixer"; aberta: Nav.tela == "mixer"; clicado => { Nav.aba("mixer"); } }
+        Aba { icone: @image-url("icones/engr.svg"); nome: "Ajustes"; aberta: Nav.tela == "config"; clicado => { Nav.aba("config"); } }
+    }
+}
+
+// Keys of a hotkey: one cap each
+export component Teclas inherits HorizontalLayout {
+    in property <[string]> t; in property <bool> falha; in property <bool> juntas;
+    spacing: root.juntas ? 1px : 4px; alignment: center;
+    for k[i] in root.t: HorizontalLayout { spacing: 4px;
+        if i > 0 && !root.juntas: Rot { text: "+"; font-size: 12px; color: Tema.fg3; }
+        VerticalLayout { alignment: center; Rectangle { height: 22px; width: max(root.juntas ? 0px : 28px, tk.preferred-width + 14px); border-radius: 6px; background: root.falha ? #3a1d1d : #2a2a2e; border-width: 1px; border-color: #00000040; tk := Rot { text: k; font-size: 12px; font-weight: 600; color: root.falha ? #ffb4a8 : Tema.fg; } } } }
+}
+export component Girando inherits Rectangle { in property <image> source; in property <length> tam: 16px; in property <color> cor: Tema.fg; width: tam; height: tam;
+    Image { width: 100%; height: 100%; source: root.source; colorize: root.cor; image-fit: contain; transform-rotation: mod(animation-tick() / 900ms, 1) * 360deg; } }
+export component Linha inherits Rectangle { height: 1px; background: Tema.linha; }
+
+// Footer button of the windows: only the letters, with a faint light that grows on hover
+export component BotaoLuz inherits Rectangle {
+    in property <string> texto; in property <color> cor: Tema.som; in property <bool> ativo: true; in property <bool> aceso;
+    callback clicado();
+    height: 40px; width: t.preferred-width + 40px; opacity: root.ativo ? 1 : 0.35; animate opacity { duration: 200ms; }
+    Rectangle { x: 26px; width: parent.width - 52px; height: 2px; background: root.cor.with-alpha(0.01); drop-shadow-blur: ta.has-hover && root.ativo ? 26px : 15px; drop-shadow-color: root.cor.with-alpha((ta.has-hover && root.ativo) || root.aceso ? 0.75 : 0.28); animate drop-shadow-color, drop-shadow-blur { duration: 250ms; } }
+    t := Rot { text: root.texto; font-weight: 600; color: root.cor; letter-spacing: 0px; }
+    ta := TouchArea { mouse-cursor: root.ativo ? pointer : default; clicked => { if (root.ativo) { root.clicado(); } } }
+}
+
+export component Tracejado inherits Path { in property <color> cor: #ffffff38; in property <length> r: 10px;
+    x: 0; y: 0; width: 100%; height: 100%; viewbox-width: self.width / 1px; viewbox-height: self.height / 1px; commands: Nav.tracejado(self.width, self.height, self.r); stroke: self.cor; stroke-width: 1px; }

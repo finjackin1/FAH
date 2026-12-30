@@ -1,0 +1,21 @@
+# Whitelist: only what is listed here is versioned; notes, builds and settings stay on this PC.
+/*
+!/src/
+!/ui/
+!/dados/
+!/testes/
+!/terceiros/
+!/ferramentas/
+!/Cargo.toml
+!/Cargo.lock
+!/build.rs
+!/compilar.bat
+!/abrir.bat
+!/README.md
+!/LICENSE
+!/THIRD-PARTY-NOTICES.txt
+!/.gitignore
+!/.gitattributes
+__pycache__/
+*.log
+*.bak

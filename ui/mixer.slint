@@ -1,0 +1,325 @@
+// Mixer screen: one strip per device, programs below. State and rules in src/mixer.rs.
+import { Tema } from "tema.slint";
+import { Ico, Azulejo, Rot, Redondo, ComDica, Deslizante } from "componentes.slint";
+
+export struct Prog { k: string, n: string, txt: string, letra: string, img: image, tem-img: bool, mudo: bool, v: int, mic: bool,
+    de: string, cp: int, segue: bool,                       // device it is on ("" = loose); copy: 1 plays there too, 2 goes into the call; copy volume follows the program
+    fechado: bool, clonado: bool, injetado: bool, sai: bool }
+export struct Aparelho { k: string, n: string, ic: int, vol: int, mudo: bool, byp: int, fixos: [Prog], total: int, dica: string, dica-byp: string, dica-cx: string }   // ic: 0 headphones 1 box 2 mic
+export struct Barrinha { n: float, pk: float, cor: color, corp: color }
+export struct LinhaPop { p: Prog, nota: string }
+export struct Opcao { id: string, n: string, d: string, on: bool }
+
+export global Mix {
+    in property <bool> abrindo;                                             // screen just opened: nothing fades in
+    in property <[Aparelho]> som; in property <[Aparelho]> mic;             // not the default
+    in property <[Aparelho]> som-p; in property <[Aparelho]> mic-p;         // the default (0 or 1)
+    in property <[Prog]> toca; in property <[Prog]> ouve;
+    in property <bool> vazio-som; in property <bool> vazio-mic; in property <bool> lendo;
+    in property <int> off-som; in property <int> off-mic;                   // devices turned off in Windows
+    in property <string> ouvir-som: "Ouvir"; in property <string> ouvir-mic: "Ouvir";
+    in property <int> ouve-som; in property <int> ouve-mic;                 // 0 can, 1 on, 2 cannot now
+    in property <string> motivo-som; in property <string> motivo-mic;
+    // levels are apart so 60 fps meters never rebuild a strip. Two per device; [0..1] = the default one
+    in property <[Barrinha]> med-som; in property <[Barrinha]> med-mic;
+    in property <[float]> niv-toca; in property <[float]> niv-ouve;
+    in property <[float]> niv-cx-som; in property <[float]> niv-cx-mic;     // box glow, one per strip
+    callback volume(string, float); callback mudo(string); callback padrao(string); callback bypass(string);
+    callback prog-volume(Prog, float); callback prog-roda(Prog, float); callback prog-mudo(Prog); callback segue(Prog); callback parar(Prog);
+    // drag of a program
+    in-out property <string> arr;           // key being dragged, "" = none
+    in-out property <Prog> arr-p; in-out property <bool> arr-alt;
+    in-out property <length> arr-x; in-out property <length> arr-y;
+    in-out property <length> arr-ox; in-out property <length> arr-oy;       // home
+    in-out property <Prog> voa-p; in-out property <bool> voa; in-out property <bool> voa-volta;
+    in-out property <string> alvo;          // device key under the pointer, "fila:som" / "fila:mic" = the rows
+    callback solta(Prog, string, bool);     // program, target, with Alt
+    pure callback aceita(string, Prog, bool) -> int;    // 0 no, 1 yes, 2 it is already there
+    // open window: prog, caixa, fmt, off, ouvir ("" = none), anchored at the button that opened it
+    in property <string> pop; in-out property <length> pop-x; in-out property <length> pop-y; in-out property <length> pop-d;
+    in property <string> pop-titulo; in property <string> pop-sub; in property <string> pop-sub2; in property <bool> pop-mic; in property <bool> pop-usado;
+    in property <[LinhaPop]> pop-linhas; in property <[Opcao]> pop-opcoes; in property <[float]> pop-niv;
+    callback abre(string, string, string, int); callback fecha(); callback opcao(string); callback desativar();
+    public pure function dentro(x: length, y: length, w: length, h: length) -> bool { self.arr-x >= x && self.arr-x <= x + w && self.arr-y >= y && self.arr-y <= y + h }
+}
+
+component Medidor inherits Rectangle {
+    in property <Barrinha> b;
+    width: 4px; border-radius: 2px; background: Tema.controle; clip: true;
+    property <length> px: 1phx;
+    Rectangle { x: 0; y: parent.height - self.height; width: 4px; height: round(parent.height * root.b.n / root.px) * root.px; background: root.b.cor; }
+    if root.b.pk * root.height - 2px > root.b.n * root.height + 3px: Rectangle { x: 0; y: root.height * (1 - root.b.pk); width: 4px; height: 2px; background: root.b.corp; }
+}
+
+component Fader inherits Rectangle {
+    in property <Aparelho> d; in property <color> cor; in property <Barrinha> e; in property <Barrinha> r;
+    width: 52px;
+    property <length> h: root.height - 16px;
+    Rectangle { x: 12px; y: 8px; width: 4px; height: root.h; border-radius: 2px; background: Tema.controle-forte; }
+    Rectangle { x: 12px; y: 8px + root.h * (1 - root.d.vol / 100); width: 4px; height: root.h * root.d.vol / 100; border-radius: 2px; background: root.cor; }
+    Rectangle { x: 2px; y: 2px + root.h * (1 - root.d.vol / 100); width: 24px; height: 12px; border-radius: 4px; background: white; drop-shadow-blur: 6px; drop-shadow-offset-y: 2px; drop-shadow-color: #00000059;
+        Rectangle { x: -3px; y: -3px; width: 30px; height: 18px; border-radius: 7px; border-width: fs.has-focus ? 3px : 0px; border-color: root.cor; } }
+    Medidor { x: 40px; y: 8px; height: root.h; b: root.e; }
+    Medidor { x: 48px; y: 8px; height: root.h; b: root.r; }
+    fs := FocusScope { key-pressed(k) => {
+        if (k.text == Key.UpArrow || k.text == Key.RightArrow) { Mix.volume(root.d.k, root.d.vol + 1); return accept; }
+        if (k.text == Key.DownArrow || k.text == Key.LeftArrow) { Mix.volume(root.d.k, root.d.vol - 1); return accept; }
+        if (k.text == Key.PageUp) { Mix.volume(root.d.k, root.d.vol + 10); return accept; }
+        if (k.text == Key.PageDown) { Mix.volume(root.d.k, root.d.vol - 10); return accept; }
+        reject } }
+    TouchArea { x: 0; width: 28px; mouse-cursor: ns-resize;
+        function vai() { Mix.volume(root.d.k, clamp((1 - (self.mouse-y - 8px) / root.h) * 100, 0, 100)); }
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) { self.vai(); }
+            if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.middle) { Mix.volume(root.d.k, 50); } }
+        moved => { self.vai(); }
+        scroll-event(ev) => { Mix.volume(root.d.k, root.d.vol + (ev.delta-y > 0 ? 2 : -2)); accept } }
+}
+
+// Program face; drags and opens the volume window
+component Rosto inherits Rectangle {
+    in property <Prog> p; in property <length> tam: 24px; in property <length> letra: 11px;
+    in property <length> raio: 7px; in property <length> tam-img: tam * 0.72; in property <bool> abre: true; in property <bool> marca: true;
+    out property <bool> sobre: ta.has-hover; callback clicou();
+    width: tam; height: tam; border-radius: raio;
+    opacity: Mix.arr == root.p.k && Mix.arr-p.de == root.p.de && Mix.arr-p.cp == root.p.cp ? 0.25 : 1; animate opacity { duration: 200ms; }
+    Rectangle { opacity: root.p.mudo ? 0.45 : 1; animate opacity { duration: 200ms; }
+        if !root.p.tem-img: Rot { text: root.p.letra; font-size: root.letra; font-weight: 700; color: root.tam > 30px ? (ta.has-hover ? Tema.fg : Tema.fg2) : Tema.fg; }
+        if root.p.tem-img: Image { source: root.p.img; width: root.tam-img; height: self.width; }
+        if root.p.mudo: Path { width: 100%; height: 100%; viewbox-width: 10; viewbox-height: 10; stroke: Tema.perigo; stroke-width: root.tam * 0.06; MoveTo { x: 0.6; y: 9.4; } LineTo { x: 9.4; y: 0.6; } } }
+    if root.p.cp > 0 && root.marca: Rectangle { property <length> t: root.tam > 30px ? 16px : 12px; x: root.tam > 30px ? -4px : root.width - 8px; y: -4px; width: self.t; height: self.t; border-radius: self.t / 2; background: root.p.cp == 2 ? Tema.mic : Tema.som; border-width: 1.5px; border-color: Tema.bg2;
+        Rot { text: "+"; font-size: root.tam > 30px ? 12px : 10px; font-weight: 800; color: root.p.cp == 2 ? white : black; letter-spacing: 0px; } }
+    ta := TouchArea { mouse-cursor: grab;
+        property <bool> foi;
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.move) { if (Mix.arr != "") { Mix.arr-alt = ev.modifiers.alt; } }
+            if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) { self.foi = false; }
+            if (ev.kind == PointerEventKind.up && ev.button == PointerEventButton.left) {
+                if (self.foi) { if (Mix.arr != "") { Mix.voa-p = root.p; Mix.voa-volta = Mix.alvo == ""; Mix.voa = true; Mix.solta(root.p, Mix.alvo, Mix.arr-alt); } Mix.arr = ""; Mix.alvo = ""; } else if (root.abre) { self.abrir(); } else { root.clicou(); } }
+            if (ev.kind == PointerEventKind.cancel) { Mix.arr = ""; Mix.alvo = ""; }
+            if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.right) { self.abrir(); }
+            if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.middle) { Mix.prog-mudo(root.p); } }
+        function abrir() { Mix.pop-x = root.absolute-position.x + root.width / 2; Mix.pop-y = root.absolute-position.y; Mix.abre("prog", root.p.k, root.p.de, root.p.cp); }
+        moved => { if (!self.foi && self.pressed && (abs(self.mouse-x - self.pressed-x) + abs(self.mouse-y - self.pressed-y)) > 5px) { self.foi = true; Mix.fecha(); Mix.voa = false; Mix.arr-p = root.p; Mix.arr-ox = root.absolute-position.x + root.width / 2; Mix.arr-oy = root.absolute-position.y + root.height / 2; Mix.arr = root.p.k; }
+            if (self.foi) { Mix.arr-x = root.absolute-position.x + self.mouse-x; Mix.arr-y = root.absolute-position.y + self.mouse-y; } }
+        scroll-event(ev) => { Mix.prog-roda(root.p, root.p.v + (ev.delta-y > 0 ? 2 : -2)); accept } }
+}
+
+component Caixinha inherits ComDica {
+    sobre: ta.has-hover && root.d.total > 0; dica-acima: true; dica: root.d.dica-cx + "\nArraste para outro aparelho ou para a fila · botão direito: volume · rodinha: mudo";
+    in property <Aparelho> d; in property <color> cor; in property <bool> alvo; in property <bool> em-cima; in property <float> nivel;
+    width: 96px; height: 40px; border-radius: 12px;
+    property <bool> vazia: root.d.total == 0;
+    background: root.em-cima ? root.cor : root.alvo || root.vazia ? transparent : ta.has-hover ? Tema.controle-forte : Tema.controle;
+    border-width: root.vazia || root.alvo ? 1.5px : 0px; border-color: root.alvo ? root.cor : Tema.linha;
+    animate background { duration: 200ms; }
+    if !root.vazia && !root.alvo: Rectangle { x: -2px; y: -2px; width: 100px; height: 44px; border-radius: 14px; border-width: 2px; border-color: root.cor.with-alpha(root.nivel); }
+    ta := TouchArea { mouse-cursor: root.vazia ? default : pointer; clicked => { if (!root.vazia) { root.abrir(); } } }
+    function abrir() { Mix.pop-x = root.absolute-position.x + root.width / 2; Mix.pop-y = root.absolute-position.y; Mix.abre("caixa", root.d.k, "", 0); }
+    if root.vazia: Rot { text: root.alvo ? "Solte aqui" : "vazio"; font-size: 12px; font-weight: 600; color: root.em-cima ? white : root.alvo ? root.cor : Tema.fg3; }
+    if !root.vazia: HorizontalLayout { alignment: center; spacing: 8px;
+        VerticalLayout { alignment: center; Rectangle { width: 24px + (min(root.d.total, 3) - 1) * 20px; height: 24px;
+            for p[i] in root.d.fixos: Rectangle { x: i * 20px; width: 24px; height: 24px; visible: i < 3;
+                Rectangle { x: -2px; y: -2px; width: 28px; height: 28px; border-radius: 9px; background: Tema.bg2; }
+                Rosto { p: p; abre: false; clicou => { root.abrir(); } background: p.tem-img ? transparent : Tema.bg3; } } } }
+        Rot { text: root.d.total > 3 ? "+" + (root.d.total - 3) : root.d.total; font-size: 13px; font-weight: 600; } }
+}
+
+component Tira inherits Rectangle {
+    in property <Aparelho> d; in property <bool> padrao; in property <bool> mic;
+    in property <Barrinha> e; in property <Barrinha> r; in property <float> nivel;
+    property <color> cor: root.mic ? Tema.mic : Tema.som;
+    property <int> pode: Mix.arr == "" ? 0 : Mix.aceita(root.d.k, Mix.arr-p, Mix.arr-alt);
+    property <bool> alvo: root.pode == 1;
+    
+    property <bool> sobre: root.alvo && Mix.dentro(root.absolute-position.x, root.absolute-position.y, root.width, root.height);
+    changed sobre => { if (root.sobre) { Mix.alvo = root.d.k; } else if (Mix.alvo == root.d.k) { Mix.alvo = ""; } }
+    width: root.padrao ? 136px : 112px; border-radius: 12px; background: root.sobre ? Tema.bg2-hover : Tema.bg2;
+    border-width: root.sobre || (root.alvo && root.padrao) ? 2px : 0px; border-color: root.cor; clip: false;
+    // a card that changes place (new default, the one that was) turns, both at once
+    property <float> ap: Mix.abrindo ? 1 : 0; init => { self.ap = 1; } animate ap { duration: 220ms; easing: ease-out; }
+    transform-scale-x: max(0.001, root.ap);
+    opacity: Mix.arr != "" && root.pode == 0 ? 0.35 : 1;
+    animate background, opacity { duration: 200ms; }
+    drop-shadow-blur: root.padrao ? 20px : 0px; drop-shadow-offset-y: root.padrao ? 8px : 0px; drop-shadow-color: root.padrao ? #00000059 : transparent;
+    if root.padrao: Rectangle { x: 0; y: 0; width: 100%; height: 100%; border-radius: 12px; clip: true; Rectangle { y: 0; height: 4px; background: root.cor; } }
+    az := ComDica { y: 16px; width: 32px; height: 32px; sobre: tz.has-hover && !root.padrao; dica: root.mic ? "Tornar padrão\nO Windows passa a usar este microfone" : "Tornar padrão\nO Windows passa a tocar por este aparelho";
+        if tz.has-hover && !root.padrao: Rectangle { x: -3px; y: -3px; width: 38px; height: 38px; border-radius: 10px; border-width: 3px; border-color: #30d1586b; }
+        Azulejo { tam: 32px; background: root.mic ? Tema.mic-ic : Tema.som-ic; icone: root.d.ic == 0 ? @image-url("icones/fone.svg") : root.d.ic == 1 ? @image-url("icones/caixa.svg") : @image-url("icones/mic.svg"); }
+        tz := TouchArea { mouse-cursor: root.padrao ? default : pointer; clicked => { if (!root.padrao) { Mix.padrao(root.d.k); } } } }
+    Rot { x: 12px; width: parent.width - 24px; y: 55px; height: 33px; text: root.d.n; font-size: 13px; font-weight: 600; horizontal-alignment: center; vertical-alignment: top; wrap: word-wrap; overflow: elide; }
+    if root.padrao: Rectangle { y: 96px; width: 61px; height: 16px; border-radius: 5px; background: root.cor; Rot { text: "PADRÃO"; font-size: 10px; font-weight: 800; letter-spacing: 1px; color: Tema.bg; } }
+    if !root.padrao && root.d.byp > 0: Rot { y: 96px; height: 16px; text: root.d.byp == 1 ? "No som padrão" : "Bypass pausado"; font-size: 11px; font-weight: 600; color: root.d.byp == 1 ? root.cor : Tema.fg3; }
+    Fader { property <length> desce: root.padrao && root.d.fixos.length > 0 ? 28px : 0px; y: 120px + self.desce; height: root.height - (root.padrao ? 192px : 240px) - self.desce; d: root.d; cor: root.cor; e: root.e; r: root.r; opacity: root.d.mudo ? 0.4 : 1; }
+    Rot { y: root.height - (root.padrao ? 63px : 111px); height: 16px; text: root.d.vol + "%"; font-size: 13px; color: Tema.fg2; opacity: root.d.mudo ? 0.4 : 1; }
+    // programs only on this device, or playing here too, while it is the default
+    if root.padrao && root.d.fixos.length > 0: HorizontalLayout { y: 118px; height: 20px; alignment: center; spacing: 3px; for p[i] in root.d.fixos: Rosto { tam: 20px; letra: 9px; raio: 8px; p: p; background: p.tem-img ? transparent : Tema.controle; } }
+    property <length> yb: root.height - (root.padrao ? 40px : 88px);
+    property <bool> tres: root.mic || !root.padrao;
+    property <length> vb: root.padrao ? 8px : 6px;
+    property <length> xb: (root.width - (root.tres ? 92px + 2 * root.vb : 64px + root.vb)) / 2;
+    Redondo { x: root.xb; y: root.yb; icone: root.d.mudo ? @image-url("icones/mudo.svg") : @image-url("icones/alto.svg"); cor: Tema.fg; fundo: root.d.mudo ? Tema.perigo : Tema.controle; clicado => { Mix.mudo(root.d.k); } }
+    if root.tres: Redondo { x: root.xb + 32px + root.vb; y: root.yb; tam: 28px; tam-icone: 16px; icone: @image-url("icones/desvio.svg"); cor: root.d.byp == 1 ? white : root.d.byp == 2 ? root.cor : Tema.fg2; fundo: root.d.byp == 1 ? root.cor : root.d.byp == 2 ? transparent : Tema.controle; border-width: root.d.byp == 2 ? 1.5px : 0px; border-color: root.cor; dica-acima: true; dica: root.d.dica-byp; clicado => { Mix.bypass(root.d.k); } }
+    Redondo { x: root.width - root.xb - 32px; y: root.yb; icone: @image-url("icones/info.svg"); dica-acima: true; dica: root.d.dica; clicado => { Mix.pop-x = self.absolute-position.x; Mix.pop-d = self.absolute-position.x + self.width; Mix.pop-y = self.absolute-position.y; Mix.abre("fmt", root.d.k, "", 0); } }
+    if !root.padrao: Caixinha { y: root.height - 48px; d: root.d; cor: root.cor; alvo: root.alvo; em-cima: root.sobre; nivel: root.nivel; }
+}
+
+component Pilula inherits ComDica {
+    in property <string> texto; in property <bool> fone; in property <int> estado; in property <color> cor; callback clicado();
+    width: (root.fone ? 29px : 10px) + t.preferred-width + 10px; height: 26px; border-radius: 13px; opacity: root.estado == 2 ? 0.45 : 1; sobre: ta.has-hover;
+    background: root.estado == 1 ? root.cor : ta.has-hover ? Tema.bg2-hover : Tema.controle; animate background, opacity { duration: 150ms; }
+    if root.fone: Ico { x: 8px; source: @image-url("icones/fone.svg"); tam: 15px; cor: t.color; }
+    t := Rot { x: root.fone ? 29px : 10px; text: root.texto; font-size: 12px; font-weight: 600; color: root.estado == 1 ? black : ta.has-hover ? Tema.fg : Tema.fg2; letter-spacing: 0px; }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { Mix.pop-x = root.absolute-position.x; Mix.pop-d = root.absolute-position.x + root.width; Mix.pop-y = root.absolute-position.y; root.clicado(); } }
+}
+component Titulo inherits HorizontalLayout {
+    in property <bool> mic; spacing: 12px; height: 30px;
+    Azulejo { icone: root.mic ? @image-url("icones/mic.svg") : @image-url("icones/fone.svg"); background: root.mic ? Tema.mic-ic : Tema.som-ic; }
+    Rot { text: root.mic ? "Microfone" : "Som"; font-size: 20px; font-weight: 700; letter-spacing: -0.4px; }
+}
+component Botoes inherits HorizontalLayout {
+    in property <bool> mic; in property <int> off: root.mic ? Mix.off-mic : Mix.off-som; property <string> motivo: root.mic ? Mix.motivo-mic : Mix.motivo-som;
+    spacing: 8px; height: 30px;
+    VerticalLayout { alignment: center; Pilula { fone: true; texto: root.mic ? Mix.ouvir-mic : Mix.ouvir-som; estado: root.mic ? Mix.ouve-mic : Mix.ouve-som; cor: root.mic ? Tema.mic : Tema.som;
+        dica: "Ouvir no fone\n" + (self.estado == 2 ? root.motivo : root.mic ? "Escolha o que ouvir: sua voz ou tudo o que sai no microfone.\nUse fone para não dar microfonia" : "Escolha ouvir o som original do PC, sem o FAH, para comparar."); clicado => { Mix.abre("ouvir", root.mic ? "mic:" : "som:", "", 0); } } }
+    if root.off > 0: VerticalLayout { alignment: center; Pilula { texto: root.off + (root.off > 1 ? " desativados" : " desativado"); dica: "Aparelhos desativados\nDesativados no Windows: clique para ativar de volta"; clicado => { Mix.abre("off", root.mic ? "mic:" : "som:", "", 0); } } }
+}
+
+component Chip inherits Rectangle {
+    in property <Prog> p; in property <float> nivel;
+    property <color> cor: root.p.mic ? Tema.mic : Tema.som;
+    property <float> ap: Mix.abrindo ? 1 : 0; init => { self.ap = 1; } animate ap { duration: 450ms; easing: Tema.curva; }
+    property <bool> sai: root.p.sai; changed sai => { if (root.sai) { root.ap = 0; } else { root.ap = 1; } }
+    width: 88px * root.ap; height: 76px; opacity: root.ap;
+    Rectangle { width: 80px; height: 76px;
+    Rectangle { y: 0; width: 52px; height: 52px; border-radius: 16px; background: ro.sobre ? Tema.bg2-hover : Tema.bg2; drop-shadow-blur: root.nivel * 18px; drop-shadow-color: root.cor.with-alpha(0.45); animate background { duration: 200ms; } }
+    Rectangle { y: -2px; width: 56px; height: 56px; border-radius: 18px; border-width: 2px; border-color: root.cor.with-alpha(root.nivel); }
+    ro := Rosto { y: 0; tam: 52px; letra: 20px; raio: 16px; tam-img: 32px; p: root.p; }
+    if root.p.mic || root.p.injetado: Rectangle { x: 50px; y: 36px; width: 20px; height: 20px; border-radius: 10px; background: Tema.mic; Ico { source: @image-url("icones/mic.svg"); tam: 14px; cor: white; } }
+    if root.p.clonado: Rectangle { x: root.p.injetado ? 32px : 50px; y: 36px; width: 20px; height: 20px; border-radius: 10px; background: Tema.som; Ico { source: @image-url("icones/p-clone.svg"); tam: 14px; cor: black; } }
+    Rot { y: 60px; height: 16px; width: min(80px, self.preferred-width); text: root.p.txt; font-size: 12px; color: root.p.txt == root.p.n ? Tema.fg2 : Tema.fg; overflow: elide; horizontal-alignment: center; } }
+}
+
+component Fila inherits Rectangle {
+    in property <[Prog]> ps; in property <[float]> niv; in property <bool> mic;
+    property <string> k: root.mic ? "fila:mic" : "fila:som";
+    property <color> cor: root.mic ? Tema.mic : Tema.som;
+    property <bool> alvo: Mix.arr != "" && Mix.aceita(root.k, Mix.arr-p, Mix.arr-alt) == 1;
+    property <bool> sobre: root.alvo && Mix.dentro(root.absolute-position.x, root.absolute-position.y, root.width, root.height);
+    property <bool> tem-copia: root.mic && root.ps.length > 0 && root.ps[0].cp == 2;
+    property <string> n: Mix.arr-p.n;
+    changed sobre => { if (root.sobre) { Mix.alvo = root.k; } else if (Mix.alvo == root.k) { Mix.alvo = ""; } }
+    height: 168px; border-radius: 12px; background: root.sobre ? Tema.bg2-hover : transparent; border-width: root.sobre ? 2px : root.alvo ? 1.5px : 0px; border-color: root.cor; animate background { duration: 200ms; }
+    Rot { y: 12px; height: 16px; text: root.mic ? "Ouvindo o microfone" : "Tocando agora"; font-size: 12px; font-weight: 600; color: root.alvo ? root.cor : Tema.fg3; }
+    if root.ps.length == 0: Rot { y: 42px; height: 76px; text: root.mic ? "Nenhum programa usando o microfone" : "Nenhum programa tocando agora"; font-size: 13px; color: Tema.fg3; }
+    // one line of programs; more = the wheel beside them scrolls
+    fl := Flickable { y: 36px; height: 88px; width: parent.width; interactive: false; content-width: max(self.width, lin.preferred-width); content-height: self.height;
+        TouchArea { scroll-event(ev) => { fl.content-x = clamp(fl.content-x + (ev.delta-y + ev.delta-x), fl.width - fl.content-width, 0px); accept } }
+        lin := HorizontalLayout { y: 6px; height: 76px; alignment: center; for p[i] in root.ps: Chip { p: p; nivel: root.niv[i]; } } }
+    Rot { x: 16px; width: parent.width - 32px; y: 132px; height: 32px; vertical-alignment: top; horizontal-alignment: center; wrap: word-wrap; font-size: 12px; color: root.alvo ? root.cor : Tema.fg3;
+        text: root.alvo ? (root.mic && !Mix.arr-p.mic ? "Solte aqui e " + root.n + " toca no microfone padrão: quem está na chamada ouve" : Mix.arr-p.cp == 2 ? "Solte aqui e " + root.n + " para de ir para o microfone" : Mix.arr-p.cp == 1 ? "Solte aqui e " + root.n + " para de tocar também lá" : "Solte aqui e " + root.n + " volta a seguir o padrão" + (root.mic ? "" : " · segure Alt para tocar também em outro lugar"))
+            : Mix.arr != "" && !root.mic && !Mix.arr-p.mic && Mix.arr-p.cp == 0 ? (Mix.arr-alt ? root.n + " continua aqui e toca também onde você soltar · num microfone, vai para a chamada" : "Segure Alt para " + root.n + " tocar também onde soltar, sem sair daqui · na fila do microfone, vai para a chamada")
+            : root.ps.length == 0 ? "" : root.mic ? "Arraste para um microfone e ele ouve só esse · botão direito: volume · rodinha: mudo" + (root.tem-copia ? " · Com «+»: toca no microfone, arraste de volta para parar" : "") : "Arraste para um aparelho e ele toca só lá (com Alt: toca lá também) · na fila do microfone, vai para a chamada · botão direito: volume · rodinha: mudo"; }
+}
+
+// Row of a program inside a window
+component LinhaProg inherits Rectangle {
+    in property <LinhaPop> l; in property <float> nivel; in property <bool> mini;
+    property <color> cor: root.l.p.mic || root.l.p.cp == 2 ? Tema.mic : Tema.som;
+    property <bool> copia: root.l.p.cp > 0;
+    property <length> xs: root.mini ? 11px : 119px;
+    property <length> xf: root.width - (root.mini && root.copia ? 92px : 28px);
+    height: root.mini ? 36px : 44px;
+    if !root.mini: Rosto { x: 0; p: root.l.p; background: root.l.p.tem-img ? transparent : Tema.controle; }
+    if !root.mini: Rot { x: 32px; width: 76px; text: root.l.p.n; font-size: 13px; overflow: elide; opacity: root.l.p.mudo && !root.copia ? 0.4 : 1; }
+    if root.l.p.fechado: Rot { x: root.mini ? (parent.width - self.width) / 2 : parent.width - self.width; text: "programa fechado"; font-size: 12px; color: Tema.fg3; }
+    if !root.mini && root.copia: Rot { x: 116px; text: root.l.nota; font-size: 12px; color: Tema.fg3; }
+    if !root.l.p.fechado && (root.mini || !root.copia): Rectangle {
+        Deslizante { x: root.xs; width: root.xf - self.x - (root.mini ? 53px : 55px); v: root.l.p.v; nivel: root.nivel; cor: root.cor; opacity: root.l.p.mudo ? 0.4 : 1; mudou(v) => { Mix.prog-volume(root.l.p, v); } }
+        Rot { x: root.xf - 38px; width: 34px; horizontal-alignment: right; text: root.l.p.v + "%"; font-size: 12px; color: Tema.fg2; }
+        Redondo { x: root.xf; tam: 28px; icone: root.l.p.mudo ? @image-url("icones/mudo.svg") : @image-url("icones/alto.svg"); cor: Tema.fg; fundo: root.l.p.mudo ? Tema.perigo : Tema.controle; clicado => { Mix.prog-mudo(root.l.p); } } }
+    if root.mini && root.copia: Redondo { x: root.xf + 32px; tam: 28px; tam-icone: 16px; border-radius: 8px; fundo: transparent; icone: @image-url("icones/elo.svg"); cor: root.l.p.segue ? root.cor : Tema.fg3; dica-acima: true;
+        dica: "Seguir o original\n" + (root.l.p.segue ? "Muda junto com o volume e o mudo de " + root.l.p.n + ". Mexa no volume ou no mudo para esta cópia ter os seus" : "Tem volume e mudo próprios. Clique para voltar a mudar junto com " + root.l.p.n); clicado => { Mix.segue(root.l.p); } }
+    if root.copia: Redondo { x: root.width - 28px; tam: 28px; tam-icone: 16px; border-radius: 8px; fundo: transparent; icone: @image-url("icones/p-fecha.svg"); cor: Tema.fg3; dica-acima: true; dica: "Parar\n" + root.l.p.n + (root.l.p.cp == 2 ? " para de ir para o microfone" : " para de tocar aqui"); clicado => { Mix.parar(root.l.p); } }
+}
+
+component Janelinha inherits Rectangle {
+    in property <string> tipo: Mix.pop; in property <length> tw; in property <length> th;
+    property <bool> mini: root.tipo == "prog"; property <bool> acima: root.mini || root.tipo == "caixa"; property <bool> duas: root.tipo == "ouvir";
+    property <color> cor: Mix.pop-mic ? Tema.mic : Tema.som;
+    property <int> nf: Mix.pop-linhas.length == 0 ? 0 : Mix.pop-linhas.length;
+    property <float> op: 0; init => { self.op = 1; } animate op { duration: 180ms; } opacity: self.op;
+    width: root.mini ? (Mix.pop-titulo != "" ? 268px : 236px) : root.tipo == "caixa" ? 380px : root.duas ? 300px : 268px;
+    height: min(lay.preferred-height, root.th - 64px);
+    x: clamp(root.acima ? Mix.pop-x - self.width / 2 : Mix.pop-d + 8px, 16px, root.tw - self.width - 16px);
+    y: root.acima ? max(48px, Mix.pop-y - self.height - 8px) : clamp(root.tipo == "fmt" ? Mix.pop-y - 120px : Mix.pop-y, 48px, root.th - self.height - 16px);
+    border-radius: 16px; background: Tema.bg3; drop-shadow-blur: 50px; drop-shadow-offset-y: 16px; drop-shadow-color: #00000099;
+    TouchArea { }
+    lay := VerticalLayout { alignment: start;
+        padding-left: root.mini ? 4px : root.tipo == "caixa" ? 16px : 8px; padding-right: root.mini ? 6px : root.tipo == "caixa" ? 16px : 8px; padding-top: root.mini ? 4px : root.tipo == "caixa" ? 8px : 6px; padding-bottom: root.mini ? 4px : root.tipo == "caixa" ? 12px : 8px;
+        if Mix.pop-titulo != "" && root.mini: HorizontalLayout { padding-left: 8px; padding-right: 8px; padding-top: 6px; Rot { text: Mix.pop-titulo; font-size: 12px; color: Tema.fg3; overflow: elide; } }
+        if Mix.pop-titulo != "" && !root.mini: VerticalLayout { padding-top: 8px; padding-bottom: 4px; padding-left: root.tipo == "caixa" ? 0px : 6px; padding-right: self.padding-left; spacing: 2px;
+            Rot { text: Mix.pop-titulo; font-size: 13px; font-weight: 600; wrap: word-wrap; } Rot { text: Mix.pop-sub; font-size: 12px; color: Tema.fg3; wrap: word-wrap; } }
+        for l[i] in Mix.pop-linhas: VerticalLayout {
+            if !root.mini && l.p.cp > 0 && (i == 0 || Mix.pop-linhas[i - 1].p.cp == 0): VerticalLayout { padding-top: 8px; padding-bottom: 4px; spacing: 2px; Rot { text: Mix.pop-sub2; font-size: 13px; font-weight: 600; } Rot { text: "Continuam onde estavam e tocam aqui também. Arraste para a fila de baixo ou clique no X para parar."; font-size: 12px; color: Tema.fg3; wrap: word-wrap; } }
+            LinhaProg { l: l; mini: root.mini; nivel: Mix.pop-niv[i]; if i > 0: Rectangle { y: 0; height: 1px; background: Tema.linha; } } }
+        if root.tipo == "fmt" && Mix.pop-sub2 != "": HorizontalLayout { padding: 8px; padding-left: 6px; Rot { text: Mix.pop-sub2; font-size: 12px; color: Tema.fg3; wrap: word-wrap; } }
+        if Mix.pop-opcoes.length > 0: fl := Flickable { height: min(root.duas ? 1000px : 264px, ops.preferred-height); content-width: self.width; content-height: ops.preferred-height;
+            // the chosen one in the middle
+            ops := VerticalLayout { width: 100%; spacing: 2px; alignment: start; for o[i] in Mix.pop-opcoes: Rectangle { height: root.duas ? 54px : root.tipo == "off" ? 36px : 32px; border-radius: 8px; background: o.on ? root.cor : tc.has-hover && root.tipo != "off" ? Tema.bg2-hover : transparent; animate background { duration: 150ms; }
+                init => { if (o.on && !root.duas) { fl.content-y = clamp(132px - i * 34px - 16px, min(0px, 264px - Mix.pop-opcoes.length * 34px), 0px); } }
+                tc := TouchArea { mouse-cursor: root.tipo == "off" ? default : pointer; clicked => { if (root.tipo != "off" && !o.on) { Mix.opcao(o.id); } else if (root.duas) { Mix.fecha(); } } }
+                if !root.duas: Rot { x: root.tipo == "off" ? 6px : 8px; width: parent.width - 80px; text: o.n; font-size: 13px; overflow: elide; color: o.on ? white : Tema.fg; }
+                if root.tipo == "fmt": Rot { x: parent.width - self.width - 8px; text: o.d; font-size: 12px; color: o.on ? white : Tema.fg3; }
+                if root.tipo == "off": Rectangle { x: parent.width - self.width; width: ta2.preferred-width + 16px; height: 28px; border-radius: 8px; background: t2.has-hover ? Tema.bg2-hover : transparent; ta2 := Rot { text: o.d; font-size: 13px; color: root.cor; } t2 := TouchArea { mouse-cursor: pointer; clicked => { Mix.opcao(o.id); } } }
+                if root.duas: VerticalLayout { padding-left: 10px; padding-right: 10px; alignment: center; spacing: 2px; Rot { text: o.n; font-size: 13px; color: o.on ? white : Tema.fg; } Rot { text: o.d; font-size: 12px; color: o.on ? white : Tema.fg3; overflow: elide; } } } } }
+        if root.tipo == "fmt": Rectangle { height: Mix.pop-usado ? 48px : 38px; Rectangle { y: 5px; height: 1px; background: Tema.linha; }
+            if Mix.pop-usado: Rot { x: 6px; y: 10px; width: parent.width - 12px; height: 34px; text: "Em uso agora: para desativar, torne outro aparelho o padrão."; font-size: 12px; color: Tema.fg3; wrap: word-wrap; }
+            if !Mix.pop-usado: Rectangle { y: 6px; height: 32px; border-bottom-left-radius: 8px; border-bottom-right-radius: 8px; background: td.has-hover ? Tema.bg2-hover : transparent; Rot { x: 8px; text: "Desativar este aparelho"; font-size: 13px; color: Tema.perigo; } td := TouchArea { mouse-cursor: pointer; clicked => { Mix.desativar(); } } } } }
+}
+
+// Strips of one side: sound from the left edge, mic up to the right edge; too many = the wheel scrolls, with a fade where more hide
+component Tiras inherits Rectangle {
+    in property <[Aparelho]> ds; in property <[Barrinha]> med; in property <[float]> niv; in property <bool> mic;
+    property <length> total: root.ds.length * 124px - 12px;
+    clip: true;
+    fl := Flickable { interactive: false; width: 100%; height: 100%; content-width: max(self.width, root.total); content-height: self.height;
+        TouchArea { clicked => { Mix.fecha(); } scroll-event(ev) => { if (fl.content-width > fl.width) { fl.content-x = clamp(fl.content-x + ev.delta-y + ev.delta-x, fl.width - fl.content-width, 0px); return accept; } reject } }
+        for d[i] in root.ds: Tira { x: (root.mic ? fl.content-width - root.total : 0px) + i * 124px; animate x { duration: 480ms; easing: Tema.curva; } y: 0; height: root.height; mic: root.mic; d: d; e: root.med[2 * i + 2]; r: root.med[2 * i + 3]; nivel: root.niv[i]; } }
+    if fl.content-x < -1px: Rectangle { x: 0; width: 40px; background: @linear-gradient(90deg, Tema.bg, Tema.bg.with-alpha(0)); }
+    if fl.content-x + fl.content-width > fl.width + 1px: Rectangle { x: parent.width - 40px; width: 40px; background: @linear-gradient(90deg, Tema.bg.with-alpha(0), Tema.bg); }
+}
+
+export component TelaMixer inherits Rectangle {
+    background: Tema.bg;
+    property <length> mh: root.height - 336px;       // strips area (384 at 720)
+    property <length> meio: root.width / 2;
+    TouchArea { clicked => { Mix.fecha(); } }
+    Rectangle { x: root.meio - 1px; y: 72px; width: 1px; height: root.mh; background: Tema.linha; }
+    Titulo { x: 40px; y: 72px; width: self.preferred-width; }
+    bs := Botoes { x: root.meio - 167px - self.width; y: 72px; width: self.preferred-width; }
+    bm := Botoes { x: root.width - 40px - self.width; y: 72px; width: self.preferred-width; mic: true; }
+    Titulo { x: bm.x - self.width - 12px; y: 72px; width: self.preferred-width; mic: true; }
+    if Mix.vazio-som: Rectangle { x: 40px; y: 114px; width: 112px; height: root.mh - 42px; border-radius: 12px; border-width: 1.5px; border-color: Tema.linha; Rot { width: 96px; horizontal-alignment: center; wrap: word-wrap; text: Mix.lendo ? "Lendo aparelhos…" : "Nenhum aparelho ligado"; font-size: 12px; color: Tema.fg3; } }
+    if Mix.vazio-mic: Rectangle { x: root.width - 152px; y: 114px; width: 112px; height: root.mh - 42px; border-radius: 12px; border-width: 1.5px; border-color: Tema.linha; Rot { width: 96px; horizontal-alignment: center; wrap: word-wrap; text: Mix.lendo ? "Lendo aparelhos…" : "Nenhum aparelho ligado"; font-size: 12px; color: Tema.fg3; } }
+    Tiras { x: 40px; y: 114px; width: root.meio - 207px; height: root.mh - 42px; ds: Mix.som; med: Mix.med-som; niv: Mix.niv-cx-som; }
+    Tiras { x: root.meio + 167px; y: 114px; width: root.meio - 207px; height: root.mh - 42px; mic: true; ds: Mix.mic; med: Mix.med-mic; niv: Mix.niv-cx-mic; }
+    for d in Mix.som-p: Tira { x: root.meio - 139px; y: 72px; height: root.mh - 42px; padrao: true; d: d; e: Mix.med-som[0]; r: Mix.med-som[1]; }
+    for d in Mix.mic-p: Tira { x: root.meio + 2px; y: 72px; height: root.mh - 42px; padrao: true; mic: true; d: d; e: Mix.med-mic[0]; r: Mix.med-mic[1]; }
+    Fila { x: 40px; y: root.height - 252px; width: (root.width - 104px) / 2; ps: Mix.toca; niv: Mix.niv-toca; }
+    Fila { x: root.meio + 12px; y: root.height - 252px; width: (root.width - 104px) / 2; mic: true; ps: Mix.ouve; niv: Mix.niv-ouve; }
+    if Mix.pop != "": Janelinha { tw: root.width; th: root.height; }
+    // the dragged face; let go: flies home, or shrinks into the place
+    if Mix.arr != "" || Mix.voa: fant := Rectangle {
+        property <bool> voa: Mix.voa; property <float> some: 1;
+        property <length> px: Mix.arr-x; property <length> py: Mix.arr-y;
+        x: self.px - 26px; y: self.py - 26px; width: 52px; height: 52px; border-radius: 16px; background: Tema.bg3; border-width: 2px; border-color: Mix.arr-p.mic ? Tema.mic : Tema.som; drop-shadow-blur: 34px; drop-shadow-offset-y: 14px; drop-shadow-color: #0000008c;
+        transform-rotation: self.voa ? 0deg : -4deg; transform-scale: self.voa ? (Mix.voa-volta ? 1 : 0.4) : 1.1; opacity: self.some;
+        animate transform-scale, transform-rotation, some { duration: 330ms; easing: Tema.curva; }
+        if !Mix.arr-p.tem-img: Rot { text: Mix.arr-p.letra; font-size: 20px; font-weight: 700; }
+        if Mix.arr-p.tem-img: Image { source: Mix.arr-p.img; width: 37px; height: 37px; }
+        if Mix.arr-alt && !Mix.arr-p.mic && Mix.arr-p.cp == 0: Rectangle { x: 38px; y: -6px; width: 20px; height: 20px; border-radius: 10px; background: Tema.som; Rot { text: "+"; font-size: 15px; font-weight: 800; color: black; } }
+        changed voa => { if (self.voa) { if (!Mix.voa-volta) { self.some = 0; } fim.running = true; } }
+        fim := Timer { interval: 340ms; running: false; triggered => { self.running = false; Mix.voa = false; } }
+        states [ indo when Mix.voa && Mix.voa-volta: { px: Mix.arr-ox; py: Mix.arr-oy; in { animate px, py { duration: 330ms; easing: Tema.curva; } } } ] }
+}

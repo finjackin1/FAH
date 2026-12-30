@@ -1,0 +1,300 @@
+// Predefinições window: presets (list + details) and AutoEQ (list + preview). Rules in src/predefs.rs and src/autoeq.rs.
+import { Tema } from "tema.slint";
+import { Ico, Rot, ComDica, Teclas, Interruptor, BotaoLuz, Tracejado, Knob, Editor } from "componentes.slint";
+
+export struct ItemPd { tipo: int, n: string, sub: string, fav: bool, trava: string, curva: string, sel: bool, ap: bool }   // tipo: 0 heading, 1 preset, 2 note
+export struct EfeitoPd { k: string, ic: int, on: bool, dica: string }                                    // ic: 0 sliders, 1 wave, 2 ceiling, 3 headphones
+export struct Ficha { id: string, n: string, dica: string, img: image, tem-img: bool, on: bool }         // device or program of a preset
+export struct ItemMenu { id: string, ic: int, n: string, sub: string, tec: string }                      // id "-" = line
+export global Pd {
+    in-out property <bool> aberta; in-out property <bool> escrevendo; in property <int> aba;
+    in-out property <string> busca; in property <[ItemPd]> lista; in property <bool> tem-favs;
+    in-out property <length> rola; in property <length> altura: 460px;         // list position and seen height
+    in property <bool> existe; in property <string> nome; in property <bool> meu; in property <string> sub; in property <bool> sub-erro; in property <bool> fav; in property <bool> uso;
+    in property <string> curva; in property <string> curva-aq; in property <string> pre;
+    in property <[EfeitoPd]> efeitos;
+    in property <[string]> tecla; in property <int> tecla-st; in property <string> tecla-txt; in property <string> tecla-sub;   // 0 none, 1 set, 2 recording, 3 refused
+    in property <[Ficha]> aps; in property <[Ficha]> prs; in property <bool> escolhendo; in property <bool> procurando; in property <[Ficha]> progs;
+    in-out property <bool> renomeia; in-out property <string> novo-nome;
+    in property <string> aviso; in property <bool> aviso-volta; in property <bool> vivo; in property <bool> pode;
+    in property <int> menu; in property <string> menu-t; in property <[ItemMenu]> menu-i; in-out property <length> menu-x; in-out property <length> menu-y; in-out property <length> menu-d;   // 0 none, 1 actions, 2 devices, 3 wide pop-up under the search, 4 type row
+    callback buscou(); callback escolher(string); callback acao(string, string); callback tecla-de(string, bool) -> bool;   // key, typed in the search box
+}
+export struct LinhaAq { i: int, a: string, m: string, z: string, qual: string, sub: string, fav: bool, sel: bool, ap: bool, curva: string }   // name cut at the found text
+export struct PontoAq { x: length, y: length, num: int, sel: bool }
+export struct FaderAq { nome: string, v: float, txt: string }
+export struct GiroAq { nome: string, txt: string, n: float, z: float }
+export global Aq {
+    in-out property <string> busca; in property <[LinhaAq]> linhas; in property <int> total; in-out property <length> rola; in property <length> altura: 460px;
+    in property <string> vazio; in property <string> vazio-sub; in property <int> tipo; in property <string> tipo-dica; in property <bool> tem-favs;
+    in property <bool> existe; in property <string> nome; in property <string> sub; in property <bool> uso; in property <int> modo; in property <string> fonte; in property <[string]> fontes; in property <int> qual-fonte; in-out property <bool> menu-fonte;
+    in property <int> forca: 100; in property <string> nota; in property <float> lim: 15;
+    in property <FaderAq> pre; in property <[FaderAq]> faders; in property <string> curva; in property <[PontoAq]> pontos; in property <int> tipo-ponto; in property <[GiroAq]> giros;
+    in property <bool> vivo; in property <bool> pode; in property <bool> removido; in property <bool> pode-tirar;
+    callback buscou(); callback rolou(); callback escolher(int); callback acao(string, string); callback medidas(length, length); callback ponto(length, length); callback roda-forca(int);
+}
+
+component Barrinha inherits Rectangle { in-out property <length> pos; in property <length> total; in property <length> vista;      // scroll bar
+    width: 6px; visible: root.total > root.vista + 1px;
+    property <length> h: max(24px, root.height * root.vista / max(root.total, 1px)); property <float> k: (root.total - root.vista) / max(root.height - root.h, 1px);
+    Rectangle { y: -root.pos / root.k; height: root.h; border-radius: 3px; background: tb.has-hover || tb.pressed ? #8a8a8e : #5c5c60; }
+    tb := TouchArea { x: -4px; width: 14px; property <length> y0;
+        pointer-event(e) => { if (e.kind == PointerEventKind.down) { self.y0 = self.mouse-y + root.pos / root.k; if (self.y0 < 0 || self.y0 > root.h) { self.y0 = root.h / 2; root.pos = clamp((self.y0 - self.mouse-y) * root.k, root.vista - root.total, 0px); } } }
+        moved => { root.pos = clamp((self.y0 - self.mouse-y) * root.k, root.vista - root.total, 0px); } }
+}
+component Icone inherits ComDica { in property <image> icone; in property <color> cor: Tema.fg; in property <length> tam: 30px; in property <length> ti: 17px; in property <bool> aberto; callback clicado(); callback direito();
+    width: root.tam; height: root.tam; border-radius: root.tam / 2; background: ta.has-hover || root.aberto ? #2a2a2e : transparent; animate background { duration: 200ms; } sobre: ta.has-hover;
+    Ico { source: root.icone; tam: root.ti; cor: root.cor; }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicado(); } pointer-event(e) => { if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) { root.direito(); } } }
+}
+// Text box that hands arrows, Enter, F2 and Esc to the window
+component Campo inherits Rectangle { in-out property <string> texto; in property <string> vazio; in property <color> cor; in property <bool> foca; callback mudou(); callback clicado(); callback tecla(string) -> bool; callback limpa();
+    height: 40px; border-radius: 20px; background: #1b1b1fe0; border-width: 1px; border-color: ti.has-focus ? #777777 : #ffffff1a; drop-shadow-blur: 18px; drop-shadow-offset-y: 4px; drop-shadow-color: #00000059;
+    in property <length> direita: 114px;
+    Ico { x: 14px; source: @image-url("icones/q-busca.svg"); tam: 16px; cor: Tema.fg2; }
+    if ti.text == "": Rot { x: 41px; text: root.vazio; color: Tema.fg3; }
+    ti := TextInput { x: 41px; width: parent.width - 41px - root.direita - (self.text == "" ? 0px : 24px); vertical-alignment: center; single-line: true; font-family: Tema.fonte; font-size: 14px; color: Tema.fg; selection-background-color: root.cor.with-alpha(0.5); text <=> root.texto;
+        init => { if (root.foca) { self.focus(); } } edited => { root.mudou(); } changed has-focus => { if (self.has-focus) { Pd.escrevendo = true; } else if (!Pd.renomeia) { Pd.escrevendo = false; } }
+        key-pressed(e) => { if (!e.modifiers.control && root.tecla(e.text)) { return accept; } reject } }
+    TouchArea { width: ti.x + ti.width; x: 0; mouse-cursor: text; pointer-event(e) => { if (e.kind == PointerEventKind.down) { ti.focus(); root.clicado(); } } }
+    if ti.text != "": Icone { x: parent.width - root.direita - 26px; tam: 24px; ti: 13px; icone: @image-url("icones/q-x.svg"); cor: Tema.fg2; dica: "Limpar"; clicado => { ti.text = ""; ti.focus(); root.limpa(); } }
+    @children
+}
+component NomeLista inherits HorizontalLayout { in property <string> a; in property <string> m; in property <string> r; in property <bool> ap; in property <color> cor; alignment: start;
+    if root.a != "": Rot { text: root.a; font-weight: 600; letter-spacing: 0px; color: root.ap ? root.cor : Tema.fg; overflow: elide; }
+    if root.m != "": Rot { text: root.m; font-weight: 700; letter-spacing: 0px; color: root.cor; }
+    if root.r != "": Rot { text: root.r; font-weight: 600; letter-spacing: 0px; color: root.ap ? root.cor : Tema.fg; overflow: elide; } }
+component Linha inherits Rectangle { in property <string> a; in property <string> m; in property <string> r; in property <string> sub; in property <string> qual; in property <bool> fav; in property <string> trava; in property <string> curva; in property <length> cw: 60px; in property <bool> sel; in property <bool> ap; in property <color> cor; in property <string> cheio;
+    callback clicado(); callback duplo(); callback direito(length, length); callback estrela();
+    height: 52px; border-radius: 12px; border-width: 1px; border-color: root.sel ? root.cor : ta.has-hover ? #555555 : transparent; background: root.sel ? root.cor.with-alpha(0.14) : transparent; animate background, border-color { duration: 150ms; }
+    ta := TouchArea { mouse-cursor: pointer; pointer-event(e) => { if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) { root.clicado(); } if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) { root.direito(root.absolute-position.x + self.mouse-x, root.absolute-position.y + self.mouse-y); } } double-clicked => { root.duplo(); } }
+    property <length> xe: root.width - 12px - root.cw - (root.cw == 60px ? 55px : 34px);
+    if root.ap: Rectangle { x: 14px; y: root.sub == "" ? 24px : 16px; width: min(nm.preferred-width - 4px, root.xe - 24px); height: 4px; background: root.cor.with-alpha(0.02); drop-shadow-blur: 18px; drop-shadow-color: root.cor.with-alpha(0.75); }
+    nm := NomeLista { x: 12px; y: root.sub == "" && root.qual == "" ? 16px : 7px; height: 20px; width: root.xe - 20px; a: root.a; m: root.m; r: root.r; ap: root.ap; cor: root.cor; }
+    if root.sub != "" || root.qual != "": HorizontalLayout { x: 12px; y: 27px; height: 17px; width: root.xe - 20px; alignment: start; if root.qual != "": Rot { text: root.qual + " "; font-size: 12px; overflow: elide; } Rot { text: root.sub; font-size: 12px; color: root.cw == 60px ? Tema.fg2 : Tema.fg3; overflow: elide; } }
+    Icone { x: root.xe - 8px; ti: 16px; icone: root.fav ? @image-url("icones/p-estrela-c.svg") : @image-url("icones/p-estrela.svg"); cor: root.fav ? #ffd60a : Tema.fg3; dica: root.fav ? "Tirar dos favoritos" : "Marcar como favorito"; clicado => { root.estrela(); } }
+    if root.trava != "": ComDica { x: root.xe + 30px; width: 16px; height: 16px; sobre: tt.has-hover; dica: "Trava: " + root.trava; Ico { source: @image-url("icones/p-cad.svg"); tam: 14px; cor: #30d158; } tt := TouchArea { } }
+    Rectangle { x: parent.width - 12px - root.cw; y: 26px; width: root.cw; height: 1px; background: #333333; }
+    Path { x: parent.width - 12px - root.cw; y: 11px; width: root.cw; height: 30px; viewbox-width: root.cw / 1px; viewbox-height: 30; commands: root.curva; stroke: root.cor; stroke-width: 1.8px; }
+}
+component Cartao inherits Rectangle { in property <image> icone; in property <string> titulo; in property <string> texto; in property <bool> erro; in property <color> cor: #30d158;
+    border-radius: 14px; background: #161618;
+    VerticalLayout { padding: 12px; padding-left: 58px; padding-right: 14px; alignment: start;
+        tx := VerticalLayout { alignment: start; Rot { height: 20px; text: root.titulo; font-weight: 600; } Rot { text: root.texto; font-size: 12px; color: root.erro ? #ffb4a8 : Tema.fg3; wrap: word-wrap; } }
+        @children }
+    Rectangle { x: 14px; y: 12px + (tx.preferred-height - 32px) / 2; width: 32px; height: 32px; border-radius: 16px; background: root.cor.with-alpha(0.16); Ico { source: root.icone; tam: 18px; cor: root.cor; } }
+}
+component Fita inherits Rectangle { in property <Ficha> f; in property <bool> prog; callback tira(); property <color> v: #30d158;
+    height: 36px; width: min(lf.preferred-width, 420px); border-radius: 18px; background: root.v.with-alpha(0.14); border-width: 1px; border-color: root.v.with-alpha(root.f.on ? 1 : 0.45);
+    lf := HorizontalLayout { padding-left: 12px; padding-right: 4px; spacing: 8px;
+        VerticalLayout { alignment: center; if root.f.tem-img: Image { source: root.f.img; width: 18px; height: 18px; } if !root.f.tem-img: Ico { source: root.prog ? @image-url("icones/p-app.svg") : @image-url("icones/p-fone.svg"); tam: 16px; cor: root.v; } }
+        Rot { text: root.f.n; font-size: 13px; font-weight: 600; overflow: elide; }
+        VerticalLayout { alignment: center; Icone { tam: 24px; ti: 16px; icone: @image-url("icones/p-xis.svg"); cor: root.v; dica: root.prog ? "Tirar este programa" : "Tirar este aparelho"; clicado => { root.tira(); } } } }
+}
+component Mais inherits ComDica { in property <string> texto; callback clicado(); height: 36px; width: lm.preferred-width; sobre: tm.has-hover;
+    Tracejado { r: 18px; cor: tm.has-hover ? #30d158 : #3d3d42; }
+    lm := HorizontalLayout { padding-left: 14px; padding-right: 14px; spacing: 10px; VerticalLayout { alignment: center; Ico { source: @image-url("icones/p-mais.svg"); tam: 16px; cor: #30d158; } } Rot { text: root.texto; font-size: 13px; font-weight: 600; color: tm.has-hover ? Tema.fg : Tema.fg2; } }
+    tm := TouchArea { mouse-cursor: pointer; clicked => { root.clicado(); } } }
+component Luz inherits BotaoLuz { }
+component Vivo inherits ComDica { in property <string> texto; in property <bool> on; in property <color> cor; callback clicado(); height: 40px; width: tv.preferred-width + 86px; sobre: ta.has-hover;
+    tv := Rot { x: 18px; text: root.texto; font-size: 13px; font-weight: 600; } ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicado(); } }
+    Interruptor { x: 30px + tv.preferred-width; ligado: root.on; cor: root.cor; clicado => { root.clicado(); } } }
+
+component PagPresets inherits Rectangle {
+    property <color> cor: Tema.som;
+    // list
+    Rectangle { x: 0; y: 0; width: 350px; height: parent.height - 68px; clip: true;
+        fl := Flickable { x: 19px; width: 331px; height: 100%; content-width: self.width; content-height: ll.preferred-height + 8px; content-y <=> Pd.rola; interactive: false;
+            ll := VerticalLayout { x: 0; y: 0; width: 309px; padding-top: 70px; alignment: start;
+                for l[i] in Pd.lista: Rectangle { height: l.tipo == 0 ? (i == 0 ? 26px : 31px) : l.tipo == 2 ? 48px : 56px;
+                    if l.tipo == 0: Rot { x: 8px; y: parent.height - 22px; height: 16px; text: l.n; font-size: 12px; font-weight: 600; color: Tema.fg3; }
+                    if l.tipo == 2: Rot { x: 8px; width: parent.width - 16px; text: l.n; font-size: 13px; color: Tema.fg3; wrap: word-wrap; }
+                    if l.tipo == 1: Linha { y: 0; a: l.n; sub: l.sub; fav: l.fav; trava: l.trava; curva: l.curva; sel: l.sel; ap: l.ap; cor: root.cor;
+                        clicado => { Pd.escolher(l.n); } duplo => { Pd.acao("usar", ""); } estrela => { Pd.acao("fav", l.n); } direito(x, y) => { Pd.escolher(l.n); Pd.menu-x = x; Pd.menu-y = y; Pd.menu-d = 0px; Pd.acao("menu", ""); } } } } }
+        Rectangle { y: 0; height: 64px; background: @linear-gradient(180deg, #0f0d0a 60%, #0f0d0a00); }
+        Barrinha { x: 342px; y: 8px; height: parent.height - 16px; pos <=> fl.content-y; total: fl.content-height; vista: fl.height; }
+        cp := Campo { x: 19px; y: 18px; width: 319px; vazio: "Procurar preset"; cor: root.cor; foca: Pd.aberta; texto <=> Pd.busca; direita: Pd.tem-favs ? 114px : 78px;
+            mudou => { Pd.buscou(); } limpa => { Pd.buscou(); } clicado => { Pd.acao("fora", ""); } tecla(t) => { Pd.tecla-de(t, true) }
+            if Pd.tem-favs: Icone { x: 210px; icone: @image-url("icones/p-estrela.svg"); cor: #ffd60a; aberto: Pd.menu == 3; dica: "Favoritos"; clicado => { Pd.menu-x = cp.absolute-position.x; Pd.menu-y = cp.absolute-position.y + 46px; Pd.menu-d = cp.width; Pd.acao("favs", ""); } }
+            Icone { x: 246px; icone: @image-url("icones/p-mais.svg"); cor: root.cor; dica: "Novo preset com o som tocando agora"; clicado => { Pd.acao("novo", ""); } }
+            Icone { x: 282px; icone: @image-url("icones/p-desce.svg"); cor: root.cor; dica: "Importar de um arquivo do FAH (.fahpreset) ou do Peace / Equalizer APO (.txt).\nUm preset que já está aqui não é duplicado"; clicado => { Pd.acao("importar", ""); } } } }
+    Rectangle { x: 350px; y: 0; width: 1px; height: parent.height - 68px; background: #ffffff1a; }
+    // details
+    if !Pd.existe: Rot { x: 351px; width: parent.width - 351px; height: parent.height - 68px; horizontal-alignment: center; text: "Escolha um preset na lista"; color: Tema.fg3; }
+    if Pd.existe: Rectangle { x: 351px; width: parent.width - 351px; y: 0; height: parent.height - 68px; clip: true;
+        fd := Flickable { width: 100%; height: 100%; content-width: self.width; content-height: det.preferred-height; interactive: false; property <string> n: Pd.nome; changed n => { self.content-y = 0px; }
+            det := VerticalLayout { x: 26px; y: 0; width: fd.width - 62px; padding-top: 20px; padding-bottom: 22px; alignment: start;
+                Rectangle { height: 65px;
+                    if !Pd.renomeia: tn := Rot { x: 0; y: -3px; height: 34px; width: min(self.preferred-width, parent.width - 200px); overflow: elide; text: Pd.nome; font-family: Tema.fonte-d; font-size: 28px; font-weight: 600; letter-spacing: -0.5px;
+                        TouchArea { double-clicked => { Pd.acao("renomear", ""); } pointer-event(e) => { if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) { Pd.menu-x = self.absolute-position.x + self.mouse-x; Pd.menu-y = self.absolute-position.y + self.mouse-y; Pd.menu-d = 0px; Pd.acao("menu", ""); } } } }
+                    if Pd.meu && !Pd.renomeia: Rectangle { x: 0; y: -1px; width: parent.width - 160px; height: 34px; HorizontalLayout { alignment: start; spacing: 12px; Rectangle { width: min(tl.preferred-width, parent.width - 40px); tl := Rot { visible: false; text: Pd.nome; font-family: Tema.fonte-d; font-size: 28px; font-weight: 600; letter-spacing: -0.5px; } } VerticalLayout { alignment: center; Icone { ti: 16px; icone: @image-url("icones/p-lapis.svg"); cor: Tema.fg2; dica: "Renomear (F2)"; clicado => { Pd.acao("renomear", ""); } } } } }
+                    if Pd.renomeia: Rectangle { x: 0; y: -4px; width: 440px; height: 40px; border-radius: 10px; background: #1b1b1f; border-width: 1.5px; border-color: Pd.sub-erro ? Tema.perigo : root.cor;
+                        cn := TextInput { x: 12px; width: parent.width - 24px; vertical-alignment: center; single-line: true; font-family: Tema.fonte-d; font-size: 24px; font-weight: 600; color: Tema.fg; selection-background-color: root.cor.with-alpha(0.5); text <=> Pd.novo-nome;
+                            init => { self.focus(); self.select-all(); } changed has-focus => { Pd.escrevendo = self.has-focus; } accepted => { Pd.acao("nome", ""); } key-pressed(e) => { if (e.text == Key.Escape) { Pd.acao("sem-nome", ""); return accept; } reject } } }
+                    Rot { x: 0; y: 34px; height: 18px; width: parent.width - 120px; overflow: elide; text: Pd.sub; font-size: 13px; color: Pd.sub-erro ? #ffb4a8 : Tema.fg3; }
+                    HorizontalLayout { x: parent.width - self.preferred-width - 2px; y: -1px; height: 32px; width: self.preferred-width; spacing: 12px;
+                        if Pd.uso: VerticalLayout { alignment: center; Rectangle { height: 22px; width: tu.preferred-width + 20px; border-radius: 11px; background: root.cor; tu := Rot { text: "Em uso"; font-size: 12px; font-weight: 700; color: #111111; } } }
+                        VerticalLayout { alignment: center; Icone { ti: 16px; icone: Pd.fav ? @image-url("icones/p-estrela-c.svg") : @image-url("icones/p-estrela.svg"); cor: Pd.fav ? #ffd60a : Tema.fg2; dica: Pd.fav ? "Tirar dos favoritos" : "Pôr nos favoritos (botão ao lado do título do Equalizador)"; clicado => { Pd.acao("fav", Pd.nome); } } }
+                        VerticalLayout { alignment: center; bm := Icone { ti: 16px; icone: @image-url("icones/p-pontos.svg"); cor: Tema.fg2; aberto: Pd.menu == 1 && Pd.menu-d > 0px; dica: "Mais ações. Também com o botão direito no preset"; clicado => { Pd.menu-d = self.absolute-position.x + self.width; Pd.menu-y = self.absolute-position.y + self.height + 6px; Pd.acao("menu", ""); } } } } }
+                Rectangle { height: 170px; border-radius: 20px; background: #161618; clip: true;
+                    property <float> kx: (self.width / 1px) / 600;
+                    Rectangle { y: 81px; height: 1px; background: #333333; }
+                    if Pd.curva-aq != "": Path { y: 14px; height: 134px; width: 100%; viewbox-width: 666; viewbox-height: 134; commands: Pd.curva-aq; stroke: #f5f5f766; stroke-width: 2px; }
+                    Path { y: 14px; height: 134px; width: 100%; viewbox-width: 666; viewbox-height: 134; commands: Pd.curva; stroke: root.cor; stroke-width: 2px; }
+                    Rot { x: 10px; y: 5px; height: 16px; text: "+15"; font-size: 11px; color: Tema.fg3; } Rot { x: 10px; y: 73px; height: 16px; text: "0"; font-size: 11px; color: Tema.fg3; } Rot { x: 10px; y: 138px; height: 16px; text: "−15"; font-size: 11px; color: Tema.fg3; }
+                    for f in [{ t: "100", p: 0.233 }, { t: "1k", p: 0.5663 }, { t: "10k", p: 0.8997 }]: Rot { x: f.p * parent.width - self.width / 2; y: 150px; height: 16px; text: f.t; font-size: 11px; color: Tema.fg3; }
+                    if Pd.pre != "": ComDica { x: parent.width - self.width - 12px; y: 8px; height: 22px; width: lp.preferred-width + 20px; border-radius: 10px; background: #ffffff12; sobre: tpr.has-hover; dica: "Pré-amp do equalizador deste preset"; lp := HorizontalLayout { x: 10px; width: self.preferred-width; Rot { text: "Pré-amp "; font-size: 12px; color: Tema.fg2; } Rot { text: Pd.pre; font-size: 12px; font-weight: 600; } } tpr := TouchArea { } } }
+                Rectangle { height: Pd.efeitos.length > 0 ? 88px : 26px;
+                    for f[i] in Pd.efeitos: ComDica { x: i * 48px; y: 26px; width: 40px; height: 36px; border-radius: 18px; border-width: 1px; border-color: f.on ? root.cor.with-alpha(0.55) : te.has-hover ? #666666 : #3a3a3e; background: f.on ? root.cor.with-alpha(te.has-hover ? 0.24 : 0.14) : transparent; animate background, border-color { duration: 200ms; } sobre: te.has-hover; dica: f.dica;
+                        Ico { source: f.ic == 0 ? @image-url("icones/p-sliders.svg") : f.ic == 1 ? @image-url("icones/p-onda.svg") : f.ic == 2 ? @image-url("icones/p-teto.svg") : @image-url("icones/p-fone.svg"); tam: 18px; cor: f.on ? root.cor : te.has-hover ? Tema.fg2 : Tema.fg3; }
+                        te := TouchArea { mouse-cursor: pointer; clicked => { Pd.acao("efeito", f.k); } } } }
+                Rectangle { height: 57px; Rot { x: 0; y: 6px; height: 20px; text: "Quando ele entra"; font-size: 15px; font-weight: 600; } Rot { x: 0; y: 29px; height: 17px; text: "Vale na hora, sem “Usar este preset”."; font-size: 12px; color: Tema.fg3; } }
+                VerticalLayout { spacing: 8px;
+                    // hotkey
+                    Rectangle { height: 60px; border-radius: 14px; background: #161618;
+                        Rectangle { x: 14px; width: 32px; height: 32px; border-radius: 16px; background: #ffd60029; Ico { source: @image-url("icones/p-tecla.svg"); tam: 18px; cor: #ffd600; } }
+                        Rot { x: 58px; y: 11px; height: 20px; text: "Atalho de teclado"; font-weight: 600; }
+                        Rot { x: 58px; y: 30px; height: 17px; width: ht.x - 66px; overflow: elide; text: Pd.tecla-sub; font-size: 12px; color: Pd.tecla-st == 3 ? #ffb4a8 : Tema.fg3; }
+                        ht := HorizontalLayout { x: parent.width - self.preferred-width - 14px; width: self.preferred-width; spacing: 8px;
+                            VerticalLayout { alignment: center; ComDica { height: 34px; width: max(72px, hk.preferred-width + 20px); border-radius: 17px; background: Pd.tecla-st == 2 ? root.cor : tk.has-hover ? Tema.controle-forte : Tema.controle; opacity: Pd.tecla-st == 2 ? 0.7 + 0.3 * abs(1 - 2 * mod(animation-tick() / 1s, 1)) : 1; sobre: tk.has-hover; dica: Pd.tecla-st == 2 ? "" : Pd.tecla.length > 0 ? "Clique para trocar o atalho" : "Clique e aperte as teclas";
+                                hk := HorizontalLayout { alignment: center; if Pd.tecla-st == 2 || Pd.tecla.length == 0: Rot { text: Pd.tecla-st == 2 ? Pd.tecla-txt : "Definir atalho"; font-size: 13px; font-weight: 600; color: Pd.tecla-st == 2 ? black : Tema.fg2; } if Pd.tecla-st != 2 && Pd.tecla.length > 0: Teclas { t: Pd.tecla; juntas: true; falha: Pd.tecla-st == 3; } }
+                                tk := TouchArea { mouse-cursor: pointer; clicked => { Pd.acao("tecla", ""); } } } }
+                            if Pd.tecla.length > 0 && Pd.tecla-st != 2: VerticalLayout { alignment: center; Icone { tam: 32px; ti: 16px; icone: @image-url("icones/p-xis.svg"); cor: Tema.fg2; dica: "Tirar o atalho"; clicado => { Pd.acao("semtecla", ""); } } } } }
+                    Cartao { icone: @image-url("icones/p-fone.svg"); titulo: "Aparelhos"; texto: "Quando o som sair por um destes, o FAH usa este preset. Nos outros volta o som de antes.";
+                        FlexboxLayout { padding-top: 8px; spacing: 8px; flex-wrap: wrap;
+                            for f in Pd.aps: Fita { f: f; tira => { Pd.acao("tirarap", f.id); } }
+                            ma := Mais { texto: "Aparelho"; dica: "Escolher um aparelho de som"; clicado => { Pd.menu-x = self.absolute-position.x; Pd.menu-y = self.absolute-position.y + self.height + 6px; Pd.menu-d = 0px; Pd.acao("addap", ""); } } } }
+                    Cartao { icone: @image-url("icones/p-app.svg"); titulo: "Programas"; texto: "Enquanto um destes estiver aberto, o FAH usa este preset, mesmo com aparelho escolhido. Ao fechar, volta o som de antes.";
+                        if !Pd.escolhendo: FlexboxLayout { padding-top: 8px; spacing: 8px; flex-wrap: wrap;
+                            for f in Pd.prs: Fita { f: f; prog: true; tira => { Pd.acao("tirarprog", f.id); } }
+                            Mais { texto: "Programa"; dica: "Escolher um programa aberto agora ou procurar o arquivo dele"; clicado => { Pd.acao("addprog", ""); fd.content-y = min(0px, fd.height - fd.content-height - 160px); } } }
+                        if Pd.escolhendo: VerticalLayout { padding-top: 8px; spacing: 4px;
+                            if Pd.procurando || Pd.progs.length == 0: Rot { height: 36px; text: Pd.procurando ? "Procurando programas abertos…" : "Nenhum outro programa aberto com janela."; font-size: 12px; color: Tema.fg3; }
+                            for f in Pd.progs: Rectangle { height: f.dica == "" ? 36px : 44px; border-radius: 10px; background: tq.has-hover ? #2a2a2e : transparent; if f.tem-img: Image { x: 8px; width: 20px; height: 20px; source: f.img; } if !f.tem-img: Ico { x: 8px; tam: 20px; source: @image-url("icones/p-app.svg"); cor: Tema.fg2; }
+                                VerticalLayout { x: 38px; width: parent.width - 46px; alignment: center; Rot { text: f.n; font-size: 13px; font-weight: 600; overflow: elide; } if f.dica != "": Rot { text: f.dica; font-size: 12px; color: Tema.fg3; overflow: elide; } } tq := TouchArea { mouse-cursor: pointer; clicked => { Pd.acao("poeprog", f.id); } } }
+                            HorizontalLayout { alignment: start; Luz { texto: "Procurar o arquivo…"; cor: Tema.fg; clicado => { Pd.acao("procurar", ""); } } Luz { texto: "Fechar"; cor: Tema.fg2; clicado => { Pd.acao("fimprog", ""); } } } } } }
+            } }
+        Barrinha { x: parent.width - 9px; y: 8px; height: parent.height - 16px; pos <=> fd.content-y; total: fd.content-height; vista: fd.height; } }
+    // footer
+    Rectangle { y: parent.height - 68px; height: 1px; background: #ffffff1a; }
+    vv := Vivo { x: 27px; y: parent.height - 54px; texto: "Aplicar ao selecionar"; on: Pd.vivo; cor: root.cor; dica-acima: true; dica: "Ouça cada preset ao clicar nele. Só fica valendo se clicar em Usar este preset"; clicado => { Pd.acao("vivo", ""); } }
+    HorizontalLayout { x: vv.x + vv.width + 16px; y: parent.height - 54px; height: 40px; width: lb.x - self.x - 8px; alignment: start; spacing: 6px; opacity: Pd.aviso == "" ? 0 : 1; animate opacity { duration: 250ms; }
+        Rot { text: Pd.aviso; font-size: 13px; color: Tema.fg2; overflow: elide; }
+        if Pd.aviso-volta && Pd.aviso != "": VerticalLayout { alignment: center; Rectangle { height: 30px; width: td.preferred-width + 24px; border-radius: 15px; background: tds.has-hover ? #222225 : transparent; td := Rot { text: "Desfazer"; font-size: 13px; font-weight: 600; color: root.cor; } tds := TouchArea { mouse-cursor: pointer; clicked => { Pd.acao("desfazer", ""); } } } } }
+    lb := HorizontalLayout { x: parent.width - self.preferred-width - 20px; y: parent.height - 54px; height: 40px; width: self.preferred-width; spacing: 10px;
+        Luz { texto: "Cancelar"; cor: #ff5f56; clicado => { Pd.acao("cancelar", ""); } } Luz { texto: "Usar este preset"; cor: root.cor; ativo: Pd.pode; clicado => { Pd.acao("usar", ""); } } }
+}
+
+component FaderVe inherits Rectangle { in property <FaderAq> f; in property <color> cor; in property <float> lim: 15; property <length> tr: root.height - 120px; property <length> pos: 32px + root.tr * (1 - (clamp(root.f.v, -root.lim, root.lim) + root.lim) / (2 * root.lim)); property <length> zero: 32px + root.tr / 2; animate pos { duration: 300ms; easing: Tema.curva; }
+    Rectangle { y: 16px; width: 2px; height: root.tr + 32px; background: #ffffff1f; } Rectangle { y: min(root.pos, root.zero); width: 2px; height: abs(root.pos - root.zero); background: root.cor; opacity: 0.4; }
+    Rectangle { y: root.pos - 28px; width: 30px; height: 56px; border-radius: 15px; background: #2a2a2f; border-width: 2px; border-color: #77777f; Rectangle { width: 14px; height: 4px; border-radius: 2px; background: #d8d8dc; } }
+    Rot { y: root.height - 46px; height: 20px; text: root.f.nome; font-weight: 700; } Rot { y: root.height - 25px; height: 18px; text: root.f.txt; font-size: 12px; color: Tema.fg2; } }
+
+component PagAq inherits Rectangle {
+    property <color> cor: #00d2e0; property <length> lin: 56px;
+    Rectangle { x: 0; y: 0; width: 350px; height: parent.height - 68px; clip: true;
+        fl := Flickable { x: 19px; width: 331px; height: 100%; content-width: self.width; content-height: 70px + Aq.total * root.lin; interactive: false; content-y <=> Aq.rola; changed content-y => { Aq.rolou(); }
+            for l in Aq.linhas: Linha { y: 70px + l.i * root.lin; x: 0; width: 309px; cw: 74px; a: l.a; m: l.m; r: l.z; qual: l.qual; sub: l.sub; fav: l.fav; curva: l.curva; sel: l.sel; ap: l.ap; cor: root.cor;
+                clicado => { Aq.escolher(l.i); } duplo => { Aq.acao("usar", ""); } estrela => { Aq.acao("fav", l.i); } } }
+        if Aq.vazio != "": VerticalLayout { x: 24px; width: 302px; y: 120px; height: 200px; alignment: start; spacing: 8px; Rot { horizontal-alignment: center; text: Aq.vazio; font-weight: 600; wrap: word-wrap; } Rot { horizontal-alignment: center; text: Aq.vazio-sub; font-size: 12px; color: Tema.fg3; wrap: word-wrap; } }
+        Rectangle { y: 0; height: 64px; background: @linear-gradient(180deg, #0a1112 60%, #0a111200); }
+        Barrinha { x: 342px; y: 8px; height: parent.height - 16px; pos <=> fl.content-y; total: fl.content-height; vista: fl.height; }
+        cp := Campo { x: 19px; y: 18px; width: 319px; vazio: "Procurar fone"; cor: root.cor; foca: true; texto <=> Aq.busca; direita: Aq.tem-favs ? 114px : 78px;
+            mudou => { Aq.buscou(); } limpa => { Aq.buscou(); } clicado => { Pd.menu-x = cp.absolute-position.x; Pd.menu-y = cp.absolute-position.y + 46px; Pd.menu-d = cp.width; Aq.acao("buscas", ""); } tecla(t) => { Pd.tecla-de(t, true) }
+            if Aq.tem-favs: Icone { x: 210px; icone: @image-url("icones/q-estrela.svg"); cor: root.cor; dica: "Favoritos"; clicado => { Pd.menu-x = cp.absolute-position.x; Pd.menu-y = cp.absolute-position.y + 46px; Pd.menu-d = cp.width; Aq.acao("favs", ""); } }
+            bt := Icone { x: 246px; icone: Aq.tipo == 0 ? @image-url("icones/q-todos.svg") : Aq.tipo == 1 ? @image-url("icones/q-over.svg") : Aq.tipo == 2 ? @image-url("icones/q-in.svg") : @image-url("icones/q-bud.svg"); cor: Aq.tipo == 0 ? Tema.fg2 : root.cor; dica: Aq.tipo-dica; clicado => { Aq.acao("tipo", ""); } direito => { Pd.menu-x = self.absolute-position.x - 4px - Aq.tipo * 32px; Pd.menu-y = self.absolute-position.y - 4px; Aq.acao("tipos", ""); } }
+            Icone { x: 282px; icone: @image-url("icones/q-antes.svg"); cor: root.cor; dica: "Últimos fones aplicados"; clicado => { Pd.menu-x = cp.absolute-position.x; Pd.menu-y = cp.absolute-position.y + 46px; Pd.menu-d = cp.width; Aq.acao("hist", ""); } } } }
+    Rectangle { x: 350px; y: 0; width: 1px; height: parent.height - 68px; background: #ffffff1a; }
+    if !Aq.existe: VerticalLayout { x: 351px; width: parent.width - 351px; height: parent.height - 68px; alignment: center; spacing: 8px; Rot { horizontal-alignment: center; text: "Escolha um fone na lista"; font-weight: 600; } Rot { horizontal-alignment: center; text: "A correção dele aparece aqui antes de você usar."; font-size: 12px; color: Tema.fg3; } }
+    if Aq.existe: Rectangle { x: 377px; y: 0; width: parent.width - 404px; height: parent.height - 68px;
+        TouchArea { clicked => { Aq.menu-fonte = false; } }
+        HorizontalLayout { x: 0; y: 22px; height: 34px; width: parent.width - 100px; spacing: 12px; alignment: start; Rot { text: Aq.nome; font-family: Tema.fonte-d; font-size: 28px; font-weight: 600; letter-spacing: -0.5px; overflow: elide; }
+            if Aq.uso: VerticalLayout { alignment: center; Rectangle { height: 22px; width: tu.preferred-width + 20px; border-radius: 11px; background: root.cor; tu := Rot { text: "Em uso"; font-size: 12px; font-weight: 700; color: #111111; } } } }
+        Rot { x: 0; y: 57px; height: 18px; width: parent.width - 100px; overflow: elide; text: Aq.sub; font-size: 13px; color: Tema.fg3; }
+        sg := Rectangle { x: 0; y: 82px; height: 34px; width: 165px; border-radius: 17px; background: Tema.pilula;
+            Rectangle { x: Aq.modo == 0 ? 3px : 71px; y: 3px; height: 28px; width: Aq.modo == 0 ? 68px : 91px; border-radius: 14px; background: Tema.fg; animate x, width { duration: 250ms; easing: Tema.curva; } }
+            for o[i] in ["Gráfica", "Paramétrica"]: Rectangle { x: i == 0 ? 3px : 71px; width: i == 0 ? 68px : 91px; Rot { text: o; font-size: 13px; font-weight: 600; color: Aq.modo == i ? #111111 : Tema.fg2; } TouchArea { mouse-cursor: pointer; clicked => { Aq.acao("modo", i); } } } }
+        ComDica { x: 175px; y: 82px; height: 34px; width: lm.preferred-width; border-radius: 17px; border-width: 1px; border-color: #ffffff1f; background: tm.has-hover && Aq.fontes.length > 1 ? #222225 : transparent; sobre: tm.has-hover; dica: "Quem mediu o fone";
+            lm := HorizontalLayout { padding-left: 14px; padding-right: 14px; spacing: 10px; Rot { text: "Medição"; font-size: 13px; color: Tema.fg3; } Rot { text: Aq.fonte; font-size: 13px; font-weight: 700; } if Aq.fontes.length > 1: VerticalLayout { alignment: center; Ico { source: @image-url("icones/seta-baixo.svg"); tam: 14px; transform-rotation: Aq.menu-fonte ? 180deg : 0deg; animate transform-rotation { duration: 200ms; } } } }
+            tm := TouchArea { mouse-cursor: Aq.fontes.length > 1 ? pointer : default; clicked => { if (Aq.fontes.length > 1) { Aq.menu-fonte = !Aq.menu-fonte; } } } }
+        // strength
+        fo := ComDica { x: parent.width - 67px; y: 17px; width: 70px; height: 104px; sobre: tf.has-hover && !tf.pressed; dica: "Quanto da correção entra no som. Arraste ou use a roda · duplo clique volta a 100 %";
+            Rectangle { x: 3px; y: 0; width: 64px; height: 64px; border-radius: 32px; drop-shadow-blur: 14px; drop-shadow-color: root.cor.with-alpha(0.22 * Aq.forca / 100); background: #0c1213; }
+            Knob { x: 3px; y: 0; tam: 64px; n: Aq.forca / 100; zn: 0; cor: root.cor; }
+            Rot { y: 66px; height: 20px; text: Aq.forca + " %"; font-size: 15px; font-weight: 600; } Rot { y: 87px; height: 15px; text: "Intensidade"; font-size: 11px; color: Tema.fg3; }
+            tf := TouchArea { mouse-cursor: ns-resize; property <float> v0; property <length> p0; moved => { Aq.acao("forca", round(self.v0 + (self.mouse-x - self.mouse-y - self.p0) / 1px / 1.6)); }
+                pointer-event(e) => { if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) { self.v0 = Aq.forca; self.p0 = self.mouse-x - self.mouse-y; } if (e.kind == PointerEventKind.down && e.button == PointerEventButton.middle) { Aq.acao("forca", 100); }
+                    if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) { Editor.texto = Aq.forca; Editor.x = fo.absolute-position.x + 35px; Editor.y = fo.absolute-position.y + 32px; Editor.chave = "aq-forca"; } }
+                double-clicked => { Aq.acao("forca", 100); } scroll-event(e) => { Aq.roda-forca(e.delta-y > 0 ? 5 : -5); accept } } }
+        // preview: the equalizer itself, read-only
+        pv := Rectangle { x: 0; y: 135px; width: parent.width; height: parent.height - 198px; opacity: 0.6;
+            Rectangle { x: 0; width: 80px; border-radius: 20px; background: #161618; FaderVe { f: Aq.pre; cor: root.cor; lim: Aq.lim; } }
+            area := Rectangle { x: 136px; y: 0; width: parent.width - 136px; height: parent.height - (Aq.modo == 0 ? 0px : 105px); border-radius: 20px; background: #161618; clip: true;
+                init => { Aq.medidas(self.width, self.height); } changed width => { Aq.medidas(self.width, self.height); } changed height => { Aq.medidas(self.width, self.height); }
+                property <length> meio: Aq.modo == 0 ? 32px + (self.height - 112px) / 2 : self.height / 2;
+                Rectangle { y: parent.meio; height: 1px; background: #333333; }
+                Path { width: 100%; height: 100%; viewbox-width: self.width / 1px; viewbox-height: self.height / 1px; commands: Aq.curva; stroke: root.cor; stroke-width: 2px; opacity: 0.8; }
+                if Aq.modo == 1: TouchArea { clicked => { Aq.menu-fonte = false; Aq.ponto(self.mouse-x, self.mouse-y); } }
+                for p in Aq.pontos: Rectangle { x: p.x - self.width / 2; y: p.y - self.height / 2; width: p.sel ? 26px : 20px; height: self.width; border-radius: self.width / 2; background: p.sel ? root.cor : #8e8e93; border-width: 1.5px; border-color: #161618; Rot { text: p.num; font-size: 12px; font-weight: 700; color: #111111; letter-spacing: 0px; } }
+                for f[i] in Aq.faders: FaderVe { x: (i + 0.5) * parent.width / 10 - self.width / 2; width: parent.width / 10; f: f; cor: root.cor; lim: Aq.lim; } }
+            property <length> pt: Aq.modo == 0 ? 32px : 24px;
+            for e[i] in [1, 0, -1]: Rot { x: 88px; width: 40px; horizontal-alignment: right; height: 16px; y: (i == 0 ? parent.pt : i == 1 ? area.meio : 2 * area.meio - parent.pt) - 8px; text: i == 1 ? "0" : i == 0 ? "+" + Aq.lim : "−" + Aq.lim; font-size: 12px; color: Tema.fg3; }
+            if Aq.modo == 1: Rectangle { x: 136px; width: parent.width - 136px; y: area.height; height: 28px; for f in [{ t: "100", p: 0.233 }, { t: "1k", p: 0.5663 }, { t: "10k", p: 0.8997 }]: Rot { x: 22px + f.p * (parent.width - 44px) - self.width / 2; y: 6px; height: 16px; text: f.t; font-size: 12px; color: Tema.fg3; } }
+            if Aq.modo == 1: Rectangle { x: 136px; width: parent.width - 136px; y: parent.height - 76px; height: 76px; border-radius: 20px; background: #161618;
+                Rectangle { x: 12px; width: 44px; height: 40px; border-radius: 20px; background: #2a2a2f; Ico { source: Aq.tipo-ponto == 0 ? @image-url("icones/f-pico.svg") : Aq.tipo-ponto == 1 ? @image-url("icones/f-grave.svg") : @image-url("icones/f-agudo.svg"); tam: 26px; } }
+                for g[i] in Aq.giros: Rectangle { x: (i == 0 ? 0.189 : i == 1 ? 0.468 : 0.785) * parent.width; width: 150px; Knob { x: 0; tam: 48px; n: g.n; zn: g.z; cor: root.cor; } Rot { x: 54px; y: 19px; height: 20px; text: g.nome; font-weight: 700; } Rot { x: 54px; y: 40px; height: 18px; text: g.txt; font-size: 12px; color: Tema.fg2; } } } }
+        Rot { x: 0; y: parent.height - 50px; width: parent.width; height: 36px; vertical-alignment: top; wrap: word-wrap; text: Aq.nota; font-size: 12px; color: Tema.fg3; }
+        if Aq.menu-fonte: Rectangle { x: 175px; y: 122px; width: 280px; height: min(320px, Aq.fontes.length * 36px + 10px); border-radius: 16px; background: #222225; border-width: 1px; border-color: #38383d; drop-shadow-blur: 40px; drop-shadow-offset-y: 16px; drop-shadow-color: #00000099;
+            Flickable { x: 6px; y: 6px; width: parent.width - 12px; height: parent.height - 12px; interactive: false; content-width: self.width; content-height: Aq.fontes.length * 36px;
+                for f[i] in Aq.fontes: Rectangle { y: i * 36px; height: 34px; border-radius: 10px; background: tz.has-hover ? #36363b : transparent; Rot { x: 12px; text: f; font-weight: i == Aq.qual-fonte ? 700 : 400; color: i == Aq.qual-fonte ? root.cor : Tema.fg; } tz := TouchArea { mouse-cursor: pointer; clicked => { Aq.menu-fonte = false; Aq.acao("fonte", i); } } } } } }
+    Rectangle { y: parent.height - 68px; height: 1px; background: #ffffff1a; }
+    vv := Vivo { x: 27px; y: parent.height - 54px; texto: "Ouvir ao selecionar"; on: Aq.vivo; cor: root.cor; dica-acima: true; dica: "Toca no seu som cada fone que você seleciona, para comparar. Só fica salvo ao clicar em Aplicar EQ"; clicado => { Aq.acao("vivo", ""); } }
+    Luz { x: vv.x + vv.width + 14px; y: parent.height - 54px; texto: "Remover EQ"; cor: Aq.removido ? #ffc457 : Tema.som; aceso: Aq.removido; ativo: Aq.pode-tirar; clicado => { Aq.acao("tirar", ""); } }
+    HorizontalLayout { x: parent.width - self.preferred-width - 20px; y: parent.height - 54px; height: 40px; width: self.preferred-width; spacing: 10px;
+        Luz { texto: "Cancelar"; cor: #ff5f56; clicado => { Aq.acao("cancelar", ""); } } Luz { texto: Aq.removido ? "Aplicar sem EQ" : "Aplicar EQ"; cor: root.cor; ativo: Aq.pode; clicado => { Aq.acao("usar", ""); } } }
+}
+
+component AbaPd inherits ComDica { in property <image> icone; in property <string> nome; in property <color> cor; in property <bool> on; callback clicado(); height: 40px; width: la.preferred-width; border-radius: 12px; background: root.on ? #232326 : tb.has-hover ? #1b1b1f : transparent; animate background { duration: 150ms; } sobre: tb.has-hover;
+    la := HorizontalLayout { padding-left: 14px; padding-right: 14px; spacing: 8px; VerticalLayout { alignment: center; Ico { source: root.icone; tam: 18px; cor: root.cor; opacity: root.on || tb.has-hover ? 1 : 0.7; } } Rot { text: root.nome; font-size: 13px; font-weight: 600; color: root.on || tb.has-hover ? Tema.fg : Tema.fg2; } }
+    Rectangle { y: 46px; height: 3px; width: root.on ? root.width - 28px : 0px; border-radius: 2px; background: root.cor; animate width { duration: 250ms; easing: Tema.curva; } }
+    tb := TouchArea { mouse-cursor: pointer; clicked => { root.clicado(); } } }
+
+component MenuPd inherits Rectangle { in property <length> tw; in property <length> th;
+    property <bool> largo: Pd.menu == 3; property <color> cor: Pd.aba == 1 ? #00d2e0 : Tema.som;
+    width: Pd.menu == 4 ? 136px : root.largo ? Pd.menu-d : Pd.menu == 2 ? 300px : 260px; height: Pd.menu == 4 ? 38px : min(lm.preferred-height, 340px);
+    x: clamp(Pd.menu == 1 && Pd.menu-d > 0px ? Pd.menu-d - self.width : Pd.menu-x, 8px, root.tw - self.width - 8px); y: clamp(Pd.menu-y, 48px, root.th - self.height - 8px);
+    border-radius: root.largo || Pd.menu == 4 ? 20px : 12px; background: root.largo || Pd.menu == 4 ? #242428f2 : #202023; border-width: 1px; border-color: root.largo || Pd.menu == 4 ? #ffffff24 : #333338; drop-shadow-blur: 40px; drop-shadow-offset-y: 14px; drop-shadow-color: #00000099;
+    property <float> op: 0; init => { self.op = 1; } animate op { duration: 140ms; } opacity: self.op;
+    if Pd.menu == 4: HorizontalLayout { padding: 4px; spacing: 2px; for i in 4: Rectangle { width: 30px; border-radius: 15px; background: Aq.tipo == i ? #ffffff24 : t4.has-hover ? #ffffff1a : transparent; Ico { source: i == 0 ? @image-url("icones/q-todos.svg") : i == 1 ? @image-url("icones/q-over.svg") : i == 2 ? @image-url("icones/q-in.svg") : @image-url("icones/q-bud.svg"); tam: 18px; cor: i == 0 ? Tema.fg2 : root.cor; } t4 := TouchArea { mouse-cursor: pointer; clicked => { Aq.acao("tipo", i); } } } }
+    Flickable { visible: Pd.menu != 4; interactive: false; width: 100%; height: 100%; content-width: self.width; content-height: lm.preferred-height;
+        lm := VerticalLayout { width: 100%; padding: 6px; alignment: start;
+            if Pd.menu-t != "": Rot { height: 24px; text: "    " + Pd.menu-t; font-size: 11px; font-weight: 600; color: Tema.fg3; }
+            for m in Pd.menu-i: Rectangle { height: m.id == "-" ? 11px : m.id == "" ? 32px : m.sub != "" ? 46px : 36px; border-radius: root.largo ? 18px : 8px; background: ti.has-hover && m.id != "-" && m.id != "" ? (m.id == "apagar" ? #ff453a29 : #ffffff1a) : transparent;
+                if m.id == "-": Rectangle { x: 6px; width: parent.width - 12px; height: 1px; background: #333338; }
+                if m.id != "-": itm := Rectangle { property <color> c: m.id == "apagar" ? Tema.perigo : Tema.fg;
+                    if m.id != "": Ico { x: 12px; tam: 16px; cor: m.id == "apagar" ? Tema.perigo : root.largo ? root.cor : Tema.fg2; source: m.ic == 0 ? @image-url("icones/p-lapis.svg") : m.ic == 1 ? @image-url("icones/p-salva.svg") : m.ic == 2 ? @image-url("icones/p-clone.svg") : m.ic == 3 ? @image-url("icones/p-sobe.svg") : m.ic == 4 ? @image-url("icones/p-lixo.svg") : m.ic == 5 ? @image-url("icones/p-fone.svg") : m.ic == 6 ? @image-url("icones/p-estrela-c.svg") : m.ic == 7 ? @image-url("icones/q-in.svg") : m.ic == 8 ? @image-url("icones/q-bud.svg") : @image-url("icones/q-antes.svg"); }
+                    VerticalLayout { x: m.id == "" ? 12px : 40px; width: parent.width - self.x - 12px; alignment: center; Rot { text: m.n; font-size: 13px; font-weight: root.largo ? 600 : 500; color: m.id == "" ? Tema.fg3 : itm.c; overflow: elide; } if m.sub != "": Rot { text: m.sub; font-size: 12px; color: Tema.fg3; overflow: elide; } }
+                    Rot { x: parent.width - self.width - 12px; text: m.tec; font-size: 12px; color: Tema.fg3; } }
+                ti := TouchArea { mouse-cursor: m.id == "-" || m.id == "" ? default : pointer; clicked => { if (m.id != "-" && m.id != "") { Pd.acao("item", m.id); } } } } } }
+}
+
+export component TelaPredefs inherits Rectangle {
+    property <color> cor: Pd.aba == 1 ? #00d2e0 : Tema.som;
+    property <float> op: 0; init => { self.op = 1; } animate op { duration: 200ms; } opacity: self.op;
+    Rectangle { y: 40px; height: root.height - 40px; background: #000000d1; }
+    Rectangle { y: 0; height: 40px; background: Tema.bg; Rectangle { background: #000000d1; } }
+    TouchArea { y: 40px; height: root.height - 40px; clicked => { Pd.acao("fechar", ""); } scroll-event(e) => { accept } }
+    fo := Rectangle { width: min(1080px, root.width - 32px); height: min(720px, root.height - 56px); x: (root.width - self.width) / 2; y: 40px + (root.height - 40px - self.height) / 2 + 0px; border-radius: 24px; background: #0b0b0c; clip: true;
+        TouchArea { clicked => { Pd.acao("fora", ""); } }
+        Rectangle { x: 0; y: -540px; width: 1080px; height: 1080px; background: @radial-gradient(circle, root.cor.with-alpha(0.13) 0%, root.cor.with-alpha(0.06) 35%, root.cor.with-alpha(0) 75%); }
+        HorizontalLayout { x: 17px; y: 13px; height: 40px; width: self.preferred-width; spacing: 4px;
+            AbaPd { icone: @image-url("icones/p-sliders.svg"); nome: "Presets"; cor: Tema.som; on: Pd.aba == 0; dica: "Carregar, salvar, criar, renomear, duplicar, excluir, importar e exportar presets;\natalho, aparelhos e programas de cada um"; clicado => { Pd.acao("aba", 0); } }
+            AbaPd { icone: @image-url("icones/p-fone.svg"); nome: "AutoEQ"; cor: #00d2e0; on: Pd.aba == 1; dica: "Correção medida do seu fone, por cima do seu equalizador"; clicado => { Pd.acao("aba", 1); } } }
+        Rectangle { y: 61px; height: 1px; background: #ffffff1a; }
+        Icone { x: parent.width - 55px; y: 13px; tam: 40px; ti: 18px; icone: @image-url("icones/p-xis.svg"); cor: #ff2d55; dica: "Fechar (Esc)"; clicado => { Pd.acao("fechar", ""); } }
+        if Pd.aba == 0: PagPresets { property <length> dx: -40px; init => { self.dx = 0px; } animate dx { duration: 250ms; easing: Tema.curva; } x: self.dx; y: 62px; width: parent.width; height: parent.height - 62px; }
+        if Pd.aba == 1: PagAq { property <length> dx: 40px; init => { self.dx = 0px; } animate dx { duration: 250ms; easing: Tema.curva; } x: self.dx; y: 62px; width: parent.width; height: parent.height - 62px; }
+        Rectangle { border-radius: 24px; border-width: 1px; border-color: #ffffff24; } }
+    if Pd.menu != 0: TouchArea { pointer-event(e) => { if (e.kind == PointerEventKind.down) { Pd.acao("fora", ""); } } scroll-event(e) => { Pd.acao("fora", ""); accept } }
+    if Pd.menu != 0: MenuPd { tw: root.width; th: root.height; }
+}
