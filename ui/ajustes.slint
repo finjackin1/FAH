@@ -1,0 +1,145 @@
+// Ajustes (updates, general, hotkeys) and the cable screen. Texts and rules in src/ajustes.rs and src/cabo.rs.
+import { Tema } from "tema.slint";
+import { Ico, Rot, ComDica, Teclas, Girando, Tracejado } from "componentes.slint";
+
+export struct Atalho { id: string, nome: string, teclas: [string], falha: bool }
+export global Aju {
+    in property <string> titulo; in property <string> versao; in property <string> sub; in property <string> botao; in property <int> ic-botao;   // 0 download, 1 restart, 2 busy
+    in property <bool> ocupado; in property <bool> pronta; in property <bool> pode: true; in property <bool> em-dia; in property <bool> erro; in property <bool> notas; in property <float> barra;
+    in property <bool> automatico; in property <bool> inicio; in property <bool> rapido;
+    callback auto(); callback procurar(); callback o-que-mudou(); callback muda-inicio(); callback muda-rapido(); callback cabo();
+    // hotkey being made
+    in property <int> grava;               // 0 no, 1 first box, 2 second box
+    in property <[string]> t1; in property <string> t2; in property <string> msg; in property <int> acao: -1; in property <bool> pronto; in property <bool> falta;
+    in-out property <bool> menu;
+    in property <[string]> acoes; in property <[Atalho]> lista;
+    callback gravar(int); callback escolher(int); callback guardar(); callback tirar(string); callback fora();
+}
+
+component Peca inherits ComDica {
+    in property <image> icone; in property <string> nome; in property <color> cor; in property <bool> on; in property <bool> chave: true; in property <bool> deitada;
+    callback clicado();
+    border-radius: 14px; sobre: ta.has-hover; background: root.on ? root.cor.mix(Tema.bg2, 17%) : ta.has-hover ? Tema.bg2-hover : Tema.bg2; border-width: root.on ? 1px : 0px; border-color: root.cor.with-alpha(0.42);
+    animate background, border-color { duration: 250ms; }
+    Ico { x: 13px; y: root.deitada ? (parent.height - 24px) / 2 : 13px; source: root.icone; tam: 24px; cor: root.on ? root.cor : Tema.fg2; }
+    Rot { x: root.deitada ? 49px : 13px; y: root.deitada ? (parent.height - 16px) / 2 : parent.height - 29px; height: 16px; text: root.nome; font-size: 13px; font-weight: 600; }
+    if root.chave: Rectangle { x: parent.width - 20px; y: 12px; width: 8px; height: 8px; border-radius: 4px; background: root.on ? root.cor : Tema.controle-forte; }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicado(); } }
+}
+component Grupo inherits Rectangle { in property <image> icone; in property <string> nome; in property <color> cor;
+    Ico { x: 2px; y: 1px; source: root.icone; tam: 15px; cor: root.cor; } Rot { x: 25px; y: 0; height: 17px; text: root.nome; font-size: 13px; font-weight: 600; color: Tema.fg2; } }
+
+component Caixa inherits ComDica {
+    in property <int> qual; in property <[string]> t; in property <string> vazio; in property <string> ouvindo;
+    property <bool> ouve: Aju.grava == root.qual;
+    border-radius: 10px; sobre: ta.has-hover; background: root.ouve ? Tema.perigo : root.t.length > 0 ? Tema.controle : transparent;
+    if !root.ouve && root.t.length == 0: Tracejado { cor: #ffffff2b; }
+    if root.ouve: Rectangle { border-radius: 10px; background: #c9302a; opacity: abs(1 - 2 * mod(animation-tick() / 1s, 1)); }
+    if root.t.length > 0: Teclas { t: root.t; }
+    if root.t.length == 0: Rot { text: root.ouve ? (Aju.msg != "" ? Aju.msg : root.ouvindo) : root.vazio; font-size: 12px; font-weight: 600; color: root.ouve ? white : Tema.fg3; }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { Aju.gravar(root.qual); } }
+}
+export component TelaAjustes inherits Rectangle {
+    background: Tema.bg;
+    property <length> w: min(root.width - 80px, 1040px); property <length> x0: (root.width - root.w) / 2;
+    property <length> ce: (root.w - 20px) * 5 / 12; property <length> cd: (root.w - 20px) * 7 / 12;
+    TouchArea { clicked => { Aju.fora(); } }
+    Rot { x: root.x0; y: 71px; height: 37px; text: "Configurações"; font-family: Tema.fonte-d; font-size: 28px; font-weight: 600; letter-spacing: -0.3px; }
+    // updates
+    Rectangle { x: root.x0; y: 127px; width: root.ce; height: 130px; border-radius: 16px; background: Aju.pronta ? Tema.som.mix(Tema.bg2, 12%) : Tema.bg2; clip: true;
+        Rectangle { x: 17px; y: 17px; width: 48px; height: 48px; border-radius: 10.5px; background: @linear-gradient(135deg, #ff9f0a, #0a84ff); drop-shadow-blur: 12px; drop-shadow-offset-y: 3px; drop-shadow-color: #00000060; Ico { source: @image-url("icones/efeitos.svg"); tam: 26.4px; cor: white; } }
+        tt := HorizontalLayout { x: 79px; y: 21.5px; height: 21px; width: self.preferred-width; spacing: 7px;
+            if Aju.em-dia: VerticalLayout { alignment: center; Ico { source: @image-url("icones/c-ok.svg"); tam: 16px; cor: #30d158; } }
+            Rot { text: Aju.titulo; font-size: 17px; font-weight: 600; } if Aju.versao != "": Rot { text: Aju.versao; font-size: 13px; font-weight: 600; color: Tema.fg2; }
+            if Aju.notas: Rot { text: "O que mudou"; font-size: 12px; color: Tema.mic; TouchArea { mouse-cursor: pointer; clicked => { Aju.o-que-mudou(); } } } }
+        Rot { x: 79px; y: 44.5px; height: 16px; width: parent.width - 96px; overflow: elide; text: Aju.sub; font-size: 12px; color: Aju.erro ? #ffb4a8 : Tema.fg2; }
+        ComDica { x: 17px; y: 79px; width: 110px; height: 34px; border-radius: 10px; sobre: ta1.has-hover; dica: "ATUALIZAR SOZINHO\nProcura e baixa a versão nova quando o FAH abre"; background: Aju.automatico ? Tema.mic.with-alpha(0.22) : Tema.controle; border-width: Aju.automatico ? 1px : 0px; border-color: Tema.mic.with-alpha(0.5); animate background { duration: 200ms; }
+            Rectangle { x: 13px; width: 8px; height: 8px; border-radius: 4px; background: Aju.automatico ? Tema.mic : Tema.fg3; } Rot { x: 28px; text: "Automático"; font-size: 13px; font-weight: 600; }
+            ta1 := TouchArea { mouse-cursor: pointer; clicked => { Aju.auto(); } } }
+        Rectangle { x: 135px; y: 79px; width: parent.width - 152px; height: 34px; border-radius: 10px; opacity: Aju.ocupado || (Aju.pronta && !Aju.pode) ? 0.5 : 1; background: Aju.pronta ? Tema.som : tp.has-hover && !Aju.ocupado ? Tema.controle-forte : Tema.controle; animate background { duration: 200ms; }
+            HorizontalLayout { alignment: center; spacing: 8px;
+                VerticalLayout { alignment: center; if Aju.ic-botao == 2: Girando { source: @image-url("icones/c-roda.svg"); tam: 15px; } if Aju.ic-botao != 2: Ico { source: Aju.ic-botao == 1 ? @image-url("icones/c-gira.svg") : @image-url("icones/c-nuvem.svg"); tam: 15px; cor: Aju.pronta ? #111111 : Tema.fg; } }
+                Rot { text: Aju.botao; font-size: 13px; font-weight: 600; color: Aju.pronta ? #111111 : Tema.fg; } }
+            tp := TouchArea { mouse-cursor: pointer; enabled: !Aju.ocupado && (Aju.pode || !Aju.pronta); clicked => { Aju.procurar(); } } }
+        Rectangle { x: 0; y: parent.height - 3px; height: 3px; width: parent.width * Aju.barra; background: Tema.som; animate width { duration: 250ms; } } }
+    Grupo { x: root.x0; y: 275px; width: root.ce; height: 17px; icone: @image-url("icones/p-app.svg"); nome: "Geral"; cor: #30d158; }
+    Peca { x: root.x0; y: 300px; width: (root.ce - 8px) / 2; height: 79.2px; icone: @image-url("icones/c-power.svg"); nome: "Iniciar com o Windows"; cor: #30d158; on: Aju.inicio; dica: "INICIAR COM O WINDOWS\nO FAH abre sozinho quando o PC liga"; clicado => { Aju.muda-inicio(); } }
+    Peca { x: root.x0 + (root.ce + 8px) / 2; y: 300px; width: (root.ce - 8px) / 2; height: 79.2px; icone: @image-url("icones/c-cabo.svg"); nome: "Cabo virtual"; cor: #bf5af2; chave: false; dica: "CABO VIRTUAL\nProcura o cabo de novo e mostra o que funciona"; clicado => { Aju.cabo(); } }
+    if Aju.inicio: Peca { x: root.x0; y: 387.2px; width: root.ce; height: 44px; deitada: true; icone: @image-url("icones/c-raio.svg"); nome: "Iniciar mais rápido"; cor: #30d158; on: Aju.rapido; dica: "INICIAR MAIS RÁPIDO\nTira a espera que o Windows põe antes de abrir os programas do início\nVale para todos os seus programas de início"; clicado => { Aju.muda-rapido(); } }
+    // hotkeys
+    property <length> xd: root.x0 + root.ce + 20px;
+    Grupo { x: root.xd; y: 127px; width: root.cd; height: 17px; icone: @image-url("icones/c-tecla.svg"); nome: "Atalhos"; cor: Tema.som; }
+    for a[i] in Aju.lista: Rectangle { x: root.xd; y: (Aju.falta ? 266px : 220px) + i * 48px; width: root.cd; height: 40px; border-radius: 12px; background: Tema.bg2;
+        Rot { x: 14px; text: a.nome; font-size: 13px; font-weight: 600; }
+        HorizontalLayout { x: parent.width - self.preferred-width - 44px; width: self.preferred-width; spacing: 12px;
+            if a.falha: em := ComDica { width: 50px; sobre: te.has-hover; dica: "EM USO\nOutro programa já usa essas teclas. Escolha outras."; Rot { text: "em uso"; font-size: 12px; color: Tema.perigo; } te := TouchArea { } }
+            VerticalLayout { alignment: center; Teclas { t: a.teclas; } } }
+        ComDica { x: parent.width - 36px; width: 28px; height: 28px; border-radius: 14px; sobre: tr.has-hover; background: tr.has-hover ? Tema.controle : transparent; dica: "Tirar o atalho"; Ico { source: @image-url("icones/p-fecha.svg"); tam: 14px; cor: tr.has-hover ? Tema.perigo : Tema.fg3; } tr := TouchArea { mouse-cursor: pointer; clicked => { Aju.tirar(a.id); } } } }
+    Rectangle { x: root.xd; y: 152px; width: root.cd; height: Aju.falta ? 106px : 60px; border-radius: 14px; background: Tema.bg2; animate height { duration: 200ms; }
+        property <length> cx: (root.cd - 325px) / 2;
+        Caixa { x: 12px; y: 12px; width: parent.cx; height: 36px; qual: 1; t: Aju.t1; vazio: "Tecla 1"; ouvindo: "Segure e solte…"; dica: "PRIMEIRA CAIXA\nClique, segure Ctrl, Alt, Shift ou Win (juntos, se quiser) e solte.\nEsc cancela, Delete limpa."; }
+        Rot { x: 12px + parent.cx; y: 12px; width: 26.4px; height: 36px; horizontal-alignment: center; text: "+"; font-size: 15px; font-weight: 600; color: Tema.fg3; }
+        Caixa { x: 38.4px + parent.cx; y: 12px; width: parent.cx; height: 36px; qual: 2; t: Aju.t2 == "" ? [] : [Aju.t2]; vazio: "Tecla 2"; ouvindo: "Aperte a tecla…"; dica: "SEGUNDA CAIXA\nClique e aperte uma tecla (letra, número, F1…).\nEsc cancela, Delete limpa."; }
+        Rot { x: 38.4px + 2 * parent.cx; y: 12px; width: 26.4px; height: 36px; horizontal-alignment: center; text: "="; font-size: 15px; font-weight: 600; color: Tema.fg3; }
+        ComDica { x: parent.width - self.width - 12px; y: 12px; width: 248.5px; height: 36px; border-radius: 10px; background: Aju.pronto ? Tema.som : Aju.acao >= 0 ? Tema.controle : transparent; sobre: tg.has-hover; dica: Aju.pronto ? "DEFINIR O ATALHO\nClique para guardar" : ""; animate background { duration: 200ms; }
+            if !Aju.pronto && Aju.acao < 0: Tracejado { cor: #ffffff2b; }
+            Rot { x: 13px; width: parent.width - 48px; overflow: elide; text: Aju.acao >= 0 ? Aju.acoes[Aju.acao] : "O que faz"; font-size: 12px; font-weight: Aju.pronto ? 700 : 500; color: Aju.pronto ? #111111 : Aju.acao >= 0 ? Tema.fg : Tema.fg3; }
+            tg := TouchArea { width: parent.width - 32px; x: 0; mouse-cursor: pointer; clicked => { if (Aju.pronto) { Aju.guardar(); } else { Aju.menu = !Aju.menu; } } }
+            Ico { x: parent.width - 23px; source: @image-url("icones/seta-baixo.svg"); tam: 14px; cor: Aju.pronto ? #111111 : Tema.fg2; }
+            TouchArea { x: parent.width - 32px; width: 32px; mouse-cursor: pointer; clicked => { Aju.menu = !Aju.menu; } } }
+        if Aju.falta: Rot { x: 14px; y: 54px; width: parent.width - 28px; height: 40px; wrap: word-wrap; text: "Falta a primeira caixa (Ctrl, Alt, Shift ou Win). Só “Segurar para o mic ficar mudo” aceita tecla sozinha."; font-size: 12px; color: Tema.som; } }
+    if Aju.menu: Rectangle { x: root.xd + root.cd - 260.5px; y: 204px; width: 248.5px; height: Aju.acoes.length * 36px + 12px; border-radius: 12px; background: Tema.bg3; drop-shadow-blur: 40px; drop-shadow-offset-y: 14px; drop-shadow-color: #0000008c;
+        for a[i] in Aju.acoes: Rectangle { x: 6px; y: 6px + i * 36px; width: parent.width - 12px; height: 36px; border-radius: 8px; background: to.has-hover ? Tema.controle-forte : transparent; Rot { x: 10px; text: a; font-size: 13px; color: Aju.acao == i ? Tema.som : Tema.fg; } to := TouchArea { mouse-cursor: pointer; clicked => { Aju.escolher(i); } } } }
+}
+
+export struct LinhaCabo { nome: string, texto: string, st: int }          // 0 waiting, 1 working, 2 ok, 3 not available, 4 blocks
+export struct BotaoCabo { id: string, nome: string, forte: bool, ic: int } // 0 none, 1 again, 2 settings, 3 download
+export global Cab {
+    in property <bool> aberto; in property <bool> saindo; in property <image> icone; in property <string> titulo; in property <string> texto;
+    in property <float> anel; in property <bool> gira; in property <int> cor;           // 0 orange, 1 ok, 2 red
+    in property <[LinhaCabo]> linhas; in property <[BotaoCabo]> botoes; in property <bool> manual;
+    in-out property <bool> mais;
+    callback aperta(string); callback site(int);
+}
+export component TelaCabo inherits Rectangle {
+    background: black;
+    property <float> op: 0; init => { self.op = 1; } opacity: Cab.saindo ? 0 : root.op; animate op, opacity { duration: 350ms; easing: Tema.curva; }
+    TouchArea { }
+    property <color> cor: Cab.cor == 1 ? #30d158 : Cab.cor == 2 ? Tema.perigo : Tema.som;
+    property <length> an: Cab.mais && Cab.manual ? 72px : 96px; animate an { duration: 300ms; easing: Tema.curva; }
+    property <length> alt: root.an + 460px + (Cab.mais && Cab.manual ? 140px : 0px) + (Cab.manual ? 44px : 0px) - 64px; animate alt { duration: 300ms; easing: Tema.curva; }
+    Rectangle { x: (root.width - 440px) / 2; width: 440px; y: max(8px, (root.height - root.alt) / 2); height: root.alt;
+        an := Rectangle { x: (parent.width - self.width) / 2; y: 0; width: root.an; height: root.an;
+            Rectangle { border-radius: self.width / 2; border-width: 4px; border-color: Cab.cor == 0 ? Tema.bg2 : root.cor; }
+            if Cab.cor == 0 && (Cab.gira || Cab.anel > 0): Path { x: 0; y: 0; width: 100%; height: 100%; viewbox-width: 96; viewbox-height: 96; stroke: root.cor; stroke-width: 4px; stroke-line-cap: round;
+                property <angle> a0: Cab.gira ? mod(animation-tick() / 1100ms, 1) * 360deg : 0deg; property <angle> a1: self.a0 + (Cab.gira ? 90deg : clamp(Cab.anel, 0.01, 0.999) * 360deg);
+                MoveTo { x: 48 + 46 * sin(parent.a0); y: 48 - 46 * cos(parent.a0); } ArcTo { x: 48 + 46 * sin(parent.a1); y: 48 - 46 * cos(parent.a1); radius-x: 46; radius-y: 46; large-arc: !Cab.gira && Cab.anel > 0.5; sweep: true; } }
+            Rectangle { width: root.an - 24px; height: self.width; border-radius: self.width / 2; background: Cab.cor == 1 ? root.cor : Tema.bg; Ico { source: Cab.icone; tam: 32px; cor: Cab.cor == 1 ? black : root.cor; } } }
+        Rot { y: root.an + 22px; height: 32px; text: Cab.titulo; font-family: Tema.fonte-d; font-size: 28px; font-weight: 700; letter-spacing: -0.3px; }
+        Rot { y: root.an + 60px; width: 440px; height: 60px; wrap: word-wrap; horizontal-alignment: center; vertical-alignment: top; text: Cab.texto; color: Tema.fg2; }
+        Rectangle { y: root.an + 124px; height: 176px; border-radius: 12px; background: Tema.bg;
+            for l[i] in Cab.linhas: Rectangle { y: i * 44px; height: 44px; property <color> c: l.st == 2 ? #30d158 : l.st == 4 ? Tema.perigo : l.st == 0 ? Tema.fg3 : Tema.fg2;
+                if i > 0: Rectangle { y: 0; height: 1px; background: Tema.linha; }
+                Ico { x: 16px; source: i == 0 ? @image-url("icones/cb-cabo.svg") : i == 1 ? @image-url("icones/cb-mic.svg") : i == 2 ? @image-url("icones/cb-sete.svg") : @image-url("icones/cb-nuvem.svg"); tam: 18px; cor: Tema.fg3; }
+                Rot { x: 46px; text: l.nome; font-weight: 600; color: l.st == 0 ? Tema.fg2 : Tema.fg; }
+                tx := Rot { x: parent.width - 16px - self.width; text: l.texto; font-size: 12px; color: parent.c; }
+                if l.st == 1: Girando { x: tx.x - 22px; source: @image-url("icones/cb-gira.svg"); tam: 16px; cor: Tema.fg2; }
+                if l.st == 0: Rectangle { x: tx.x - 17px; width: 6px; height: 6px; border-radius: 3px; background: Tema.fg3; }
+                if l.st > 1: Ico { x: tx.x - 22px; source: l.st == 2 ? @image-url("icones/cb-ok.svg") : @image-url("icones/cb-aviso.svg"); tam: 16px; cor: l.st == 3 ? Tema.som : parent.c; } } }
+        bs := HorizontalLayout { x: (parent.width - self.preferred-width) / 2; y: root.an + 324px; width: self.preferred-width; height: 36px; spacing: 8px;
+            for b in Cab.botoes: Rectangle { border-radius: 10px; width: bl.preferred-width; background: b.forte ? (tb.has-hover ? #ffb340 : Tema.som) : tb.has-hover ? Tema.controle-forte : Tema.controle; animate background { duration: 150ms; }
+                bl := HorizontalLayout { padding-left: 16px; padding-right: 16px; spacing: 8px;
+                    if b.ic > 0: VerticalLayout { alignment: center; Ico { source: b.ic == 1 ? @image-url("icones/cb-gira.svg") : b.ic == 2 ? @image-url("icones/cb-ajuste.svg") : @image-url("icones/cb-baixa.svg"); tam: 16px; cor: b.forte ? black : Tema.fg; } }
+                    Rot { text: b.nome; font-weight: 600; color: b.forte ? black : Tema.fg; } }
+                tb := TouchArea { mouse-cursor: pointer; clicked => { Cab.aperta(b.id); } } } }
+        if Cab.manual: Rectangle { y: root.an + 376px; width: 200px; height: 28px; border-radius: 8px; background: tm.has-hover ? Tema.controle : transparent;
+            Ico { x: 6px; source: Cab.mais ? @image-url("icones/seta-baixo.svg") : @image-url("icones/cb-seta.svg"); tam: 14px; cor: Tema.fg2; } Rot { x: 26px; text: "Ou instale outro cabo pelo site"; font-size: 12px; color: Tema.fg2; }
+            tm := TouchArea { mouse-cursor: pointer; clicked => { Cab.mais = !Cab.mais; } } }
+        if Cab.manual && Cab.mais: Rectangle { y: root.an + 412px; height: 156px; border-radius: 12px; background: Tema.bg;
+            for s[i] in [{ n: "VB-CABLE", d: "Grátis. É o que o FAH instala sozinho." }, { n: "Virtual Audio Cable", d: "Pago. O único com Som 7.1 completo." }, { n: "Voicemeeter Banana", d: "Grátis. Mesa de som com cabos inclusos." }]: Rectangle { y: i * 52px; height: 52px;
+                if i > 0: Rectangle { y: 0; height: 1px; background: Tema.linha; }
+                nm := Rot { x: 16px; y: 7px; height: 19px; text: s.n; font-weight: 600; } Rot { x: 16px; y: 28px; height: 16px; text: s.d; font-size: 12px; color: Tema.fg2; }
+                if i == 0: Rectangle { x: 24px + nm.preferred-width; y: 7px; width: 88px; height: 19px; border-radius: 5px; background: Tema.som.with-alpha(0.16); Rot { text: "Recomendado"; font-size: 11px; font-weight: 600; color: Tema.som; } }
+                Rectangle { x: parent.width - 78px; width: 66px; height: 28px; border-radius: 8px; background: ts.has-hover ? Tema.controle-forte : Tema.controle; Ico { x: 10px; source: @image-url("icones/cb-site.svg"); tam: 14px; cor: Tema.fg2; } Rot { x: 30px; text: "Site"; font-size: 12px; color: Tema.fg2; } ts := TouchArea { mouse-cursor: pointer; clicked => { Cab.site(i); } } } } }
+    }
+}

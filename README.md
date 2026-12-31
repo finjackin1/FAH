@@ -1,29 +1,35 @@
-# FAH
+# FAH em Rust
 
-Equalizador, Som 7.1 para fone e tratamento de microfone para todo o som do Windows.
+Equalizador, Som 3D para fone e microfone limpo para todo o som do Windows. É o [FAH](https://github.com/finjackin1/FAH) reescrito inteiro em Rust, motor e telas, num programa só.
 
 O FAH recebe o som dos programas por um cabo virtual, aplica os ajustes e entrega na sua saída real. O mesmo vale para o microfone: ele limpa a sua voz e entrega para o Discord, jogos e outros programas por um segundo cabo virtual.
 
 ## O que ele faz
 
-- **Equalizador** gráfico e paramétrico, com tom e limitador.
-- **AutoEQ** com 8.850 correções para 6.033 modelos de fone, a partir do projeto [AutoEq](https://github.com/jaakkopasanen/AutoEq).
-- **Som 7.1 para fone:** transforma os 8 canais que os jogos mandam em som posicionado, com medições de cabeça MIT KEMAR e SADIE II.
-- **Microfone:** cancelamento de ruído automático, só com liga/desliga: limpeza com IA (DPDFNet) que também tira o eco da sala, detecção de voz (Silero VAD), corte de tosse, espirro, pigarro e fungada que deixa a risada passar (rede própria, treinada para o FAH) e volume da voz acertado sozinho (AGC2 do WebRTC); equalizador e alteração de voz.
-- **Mixer:** volume por programa, cópia do som de um programa para outra saída, desvio direto para um aparelho e envio do som de um programa para o microfone.
+- **Equalizador** gráfico e paramétrico, com graves, agudos e limitador.
+- **AutoEQ:** correções medidas para milhares de fones, a partir do projeto [AutoEq](https://github.com/jaakkopasanen/AutoEq).
+- **Som 3D para fone:** coloca os canais que os jogos mandam (até 7.1) em volta de você, com medições de cabeça do SADIE II.
+- **Microfone:** cancelamento de ruído com IA (DPDFNet), detecção de voz (Silero VAD), corte de tosse e espirro (rede própria, treinada para o FAH) e volume da voz acertado sozinho (AGC2 do WebRTC). O cancelamento descansa quando nenhum programa usa o microfone.
+- **Mixer:** volume por programa e por aparelho, programa preso a um aparelho, cópia do som para outra saída e envio do som de um programa para o microfone.
+- **Predefinições e atalhos** de teclado.
+
+## O que muda em relação ao FAH original
+
+- Um `FAH.exe` só, sem .NET e sem WebView2.
+- Não tem: alterar a voz, abaixar o resto, Estéreo+, "Só a minha voz" e a tela de backup.
+- Os ajustes ficam numa pasta própria. Só um dos dois FAH abre por vez.
 
 ## Como usar
 
-1. Tenha um cabo virtual (tabela abaixo). Sem nenhum, o FAH oferece baixar e instalar o VB-CABLE. Para o microfone ele também oferece o Virtual Audio Cable Lite, grátis.
-2. Baixe `FAH-win-x64.zip` em [Releases](https://github.com/finjackin1/FAH/releases).
-3. Extraia a pasta onde quiser e abra `FAH.exe`. Não precisa instalar. O Windows pode alertar na primeira vez porque o programa não tem assinatura digital.
+1. Baixe `FAH-win-x64.zip` em [Releases](https://github.com/finjackin1/FAH-rust/releases).
+2. Extraia a pasta onde quiser e abra `FAH.exe`. Não precisa instalar. O Windows pode alertar na primeira vez porque o programa não tem assinatura digital.
+3. Se não houver cabo virtual, o FAH baixa e instala o VB-CABLE e pede para reiniciar o PC. Para o microfone ele também oferece o Virtual Audio Cable Lite, grátis.
 
-Em uma pasta sem permissão de escrita, como `Arquivos de Programas`, os ajustes ficam em `%LOCALAPPDATA%\FAH`. Nas outras, ficam ao lado do programa.
+Em uma pasta sem permissão de escrita, como `Arquivos de Programas`, os ajustes ficam em `%LOCALAPPDATA%\FAH-rust`. Nas outras, ficam na pasta `usuario`, ao lado do programa.
 
 ## Requisitos
 
-- Windows 10 versão 2004 ou mais novo, 64 bits. O Windows em ARM não é suportado.
-- Microsoft Edge WebView2 Runtime. Já vem no Windows 11. Se faltar, o FAH avisa e abre a página de download.
+- Windows 10 versão 2004 ou mais novo, 64 bits, com DirectX 12. O Windows em ARM não é suportado.
 - Um cabo virtual:
 
 | Cabo | Som | Som 7.1 dos jogos | Microfone |
@@ -33,21 +39,19 @@ Em uma pasta sem permissão de escrita, como `Arquivos de Programas`, os ajustes
 | [Virtual Audio Cable Lite](https://vac.muzychenko.net/) (grátis, uso doméstico) | Só se for o único | Não | Sim, junto com o VB-CABLE |
 | [Voicemeeter](https://vb-audio.com/Voicemeeter/) | Sim | Não | Não |
 
-O instalador do Virtual Audio Cable Lite não tem modo silencioso: o FAH baixa, confere a assinatura e abre a janela dele, e você aceita a licença e confirma. O FAH faz isso sozinho só uma vez, logo depois de instalar o VB-CABLE. Depois disso, só pelo botão "Instalar cabo do microfone".
+Com um cabo que só passa estéreo, o Som 3D continua funcionando a partir do estéreo, e o FAH avisa na tela.
 
-Na primeira vez que o FAH coloca o Virtual Audio Cable em 7.1, o Windows pode pedir permissão de administrador. Se você recusar, o cabo fica em estéreo.
-
-Ao fechar, o FAH desliga os cabos virtuais no Windows e devolve a saída padrão. Os programas abertos podem ficar sem som até serem reabertos. Os cabos voltam quando o FAH abre de novo. Para desinstalar, abra e feche o FAH uma última vez e apague a pasta; se um cabo continuar sumido, ative-o de novo em Configurações > Sistema > Som.
+Ao fechar, o FAH devolve a saída padrão do Windows e desliga os cabos que ele ligou. Para desinstalar, abra e feche o FAH uma última vez e apague a pasta; se um cabo continuar sumido, ative-o de novo em Configurações > Sistema > Som.
 
 ## Como compilar
 
-Precisa do [SDK do .NET 10](https://dotnet.microsoft.com/download) e do Python 3.
+Precisa do [Rust](https://rustup.rs/) e do Visual Studio Build Tools, com a parte de C++. Na primeira vez, a compilação baixa as bibliotecas da internet.
 
 ```
-python ferramentas/empacotar.py <pasta vazia>
+compilar.bat
 ```
 
-O resultado sai em `<pasta vazia>\FAH` e em `FAH-win-x64.zip`.
+O programa sai em `dist`. Com uma pasta (`compilar.bat C:\saida`), sai também o `FAH-win-x64.zip`. Os testes rodam com `cargo test`.
 
 ## Licença
 
