@@ -44,7 +44,8 @@ pub fn mic() {
 }
 fn lite() {
     mudar(|s| s.instala_mic_erro = None);
-    let r = pacote(URL_LITE, "vaclite", if cfg!(target_arch = "aarch64") { "setup64a.exe" } else { "setup.exe" }, &["Muzychenko Evgenii"], "", Fase::MicBaixando, Fase::MicInstalando);
+    // never setup.exe: it only starts setup64.exe and exits, and the folder would be deleted under the open installer
+    let r = pacote(URL_LITE, "vaclite", if cfg!(target_arch = "aarch64") { "setup64a.exe" } else { "setup64.exe" }, &["Muzychenko Evgenii"], "", Fase::MicBaixando, Fase::MicInstalando);
     let codigo = match r { Ok(c) => c, Err(e) => { let t = e.unwrap_or(FALHOU_LITE.into()); return mudar(|s| s.instala_mic_erro = Some(t)) } };
     fase(Fase::MicConferindo);
     let som = situacao().cabo.and_then(|c| c.cabo);
