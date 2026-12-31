@@ -1,5 +1,7 @@
 # FAH
 
+> **O FAH mudou de casa.** Agora fica tudo em [finjackin1/FAH](https://github.com/finjackin1/FAH): código, versões novas e avisos de problema. A 2.0.0 é a última versão publicada aqui, e a partir dela o FAH procura as atualizações lá sozinho.
+
 Equalizador, Som 3D para fone e microfone limpo para todo o som do Windows. Um programa só, feito em Rust: abriu, usou, sem precisar de cabo virtual.
 
 O FAH funciona de dois jeitos e escolhe sozinho:
