@@ -79,6 +79,4 @@ SADIE II (medições de cabeça, pessoa H11, dados/cabeca-h11.bin, convertidas p
 
 Virtual Audio Cable, VB-CABLE e Voicemeeter pertencem aos seus donos. O
 FAH usa esses cabos virtuais, mas não tem ligação com os fabricantes e
-não distribui nenhum deles. Quando falta um cabo, baixa o instalador do site
-do fabricante (VB-CABLE e Virtual Audio Cable Lite) e confere a assinatura
-digital antes de abrir.
+não distribui nem instala nenhum deles.

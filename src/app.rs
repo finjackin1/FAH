@@ -1,11 +1,11 @@
 //! The window as a whole: which screen, dock, notices, undo, and the pieces talking to each other.
-use crate::{Janela, Nav, ajustes::Ajustes, autoeq::AutoEq, cabo::TelaCabo, desfazer::Desfazer, eq::TelaEq, inicio::Inicio, mixer::TelaMixer, predefs::Predefs};
+use crate::{Janela, Nav, ajustes::Ajustes, autoeq::AutoEq, cabo::TelaCabo, desfazer::Desfazer, eq::TelaEq, guia::Guia, inicio::Inicio, mixer::TelaMixer, predefs::Predefs};
 use fah::{base::{estado, sim}, motor::{self, SOM, ajustes::EQ}, predef};
 use slint::{ComponentHandle, Timer};
 use std::{cell::{Cell, OnceCell, RefCell}, fmt::Write, rc::Rc, sync::atomic::Ordering::Relaxed, time::Duration};
 
 pub struct App {
-    pub ui: slint::Weak<Janela>, pub eq: Rc<TelaEq>, pub mixer: Rc<TelaMixer>, pub inicio: Rc<Inicio>, pub ajustes: Rc<Ajustes>, pub cabo: Rc<TelaCabo>, pub predefs: Rc<Predefs>, pub autoeq: Rc<AutoEq>, pub desfazer: Rc<Desfazer>,
+    pub ui: slint::Weak<Janela>, pub eq: Rc<TelaEq>, pub mixer: Rc<TelaMixer>, pub inicio: Rc<Inicio>, pub ajustes: Rc<Ajustes>, pub cabo: Rc<TelaCabo>, pub predefs: Rc<Predefs>, pub autoeq: Rc<AutoEq>, pub desfazer: Rc<Desfazer>, pub guia: Rc<Guia>,
     recado: Timer, desliza: Timer, vira: Timer, antes: RefCell<String>, versao: Cell<u64>, saida: RefCell<Option<String>>,
 }
 thread_local!(static APP: OnceCell<App> = const { OnceCell::new() });
@@ -45,7 +45,7 @@ impl App {
         nav.on_aba(|t| app(|a| a.aba(&t)));
         nav.on_mudou(|| app(App::mudou_tela));
         for (l, k) in EQ.iter().enumerate() { let mut j = estado(k); predef::arrumar(&mut j, l == 1); fah::base::salvar(k, j) }
-        let a = App { ui: ui.as_weak(), eq: TelaEq::nova(ui), mixer: TelaMixer::nova(ui), inicio: Inicio::novo(ui), ajustes: Ajustes::novo(ui), cabo: TelaCabo::nova(ui), predefs: Predefs::nova(ui), autoeq: AutoEq::nova(ui), desfazer: Desfazer::novo(),
+        let a = App { ui: ui.as_weak(), eq: TelaEq::nova(ui), mixer: TelaMixer::nova(ui), inicio: Inicio::novo(ui), ajustes: Ajustes::novo(ui), cabo: TelaCabo::nova(ui), predefs: Predefs::nova(ui), autoeq: AutoEq::nova(ui), desfazer: Desfazer::novo(), guia: Guia::novo(ui),
             recado: Timer::default(), desliza: Timer::default(), vira: Timer::default(), antes: RefCell::new("inicio".into()), versao: Cell::new(0), saida: RefCell::default() };
         // starts on the side that has an equalizer in use, sound first
         if !a.eq.aceso(0) && a.eq.aceso(1) { a.eq.trocar_lado(1); nav.set_eqs(1) }
@@ -70,6 +70,19 @@ impl App {
         if self.vira.running() { return }
         self.nav(|n| n.set_vira(true));
         self.vira.start(slint::TimerMode::SingleShot, Duration::from_millis(145), move || app(|a| { meio(a); a.nav(|n| n.set_vira(false)); a.dock() }));
+    }
+
+    /// Tour: opens the screen on the side it asks for; already there, turns the card.
+    pub fn levar(&self, t: &str) {
+        fn lados(a: &App) {
+            let (i, e) = a.guia.lados();
+            if a.nav(|n| n.get_ini()) != i { a.inicio.soltar(); a.nav(|n| n.set_ini(i)); a.inicio.pintar() }
+            if a.eq.lado() as i32 != e { a.nav(|n| n.set_eqs(e)); a.eq.trocar_lado(e as usize) }
+        }
+        self.fechar_janelas();
+        let (i, e) = self.guia.lados();
+        if self.tela() != t { lados(self); self.ir(t) } else if (t == "inicio" && self.nav(|n| n.get_ini()) != i) || (t == "eq" && self.eq.lado() as i32 != e) { self.virar(lados) }
+        self.dock();
     }
 
     /// Dock: opens the screen; the open one swaps its side (Início, Equalizador) or closes (Mixer, Ajustes).
@@ -117,7 +130,7 @@ impl App {
         self.inicio.pintar(); self.ajustes.pintar(); self.dock();
     }
     /// Back from the tray / gone to it: only the open screen works, and only while seen.
-    pub fn voltou(&self) { self.versao.set(0); self.mixer.mostrar(self.tela() == "mixer") }
+    pub fn voltou(&self) { self.versao.set(0); self.mixer.mostrar(self.tela() == "mixer"); self.guia.primeira(self) }
     pub fn sumiu(&self) { self.inicio.soltar(); self.eq.original(); self.ajustes.sair(); self.mixer.mostrar(false); self.fechar_janelas() }
     /// Hotkey of a preset.
     pub fn usar_preset(&self, n: &str) { if predef::existe(&estado("eq2"), n) { self.eq.preset(0, n); self.recado(&format!("Preset: {n}")) } }
@@ -157,6 +170,8 @@ impl App {
     pub fn tecla(&self, t: &str, ctrl: bool, shift: bool) -> bool {
         let e = |k: slint::platform::Key| t == slint::SharedString::from(k).as_str();
         if self.cabo.aberto() { if e(slint::platform::Key::Escape) { self.cabo.esc() } return true }
+        if self.guia.aberto() { self.guia.tecla(self, t); return true }
+        if e(slint::platform::Key::F1) { self.guia.abrir(self); return true }
         if self.predefs.aberta() { return self.predefs.tecla(t, ctrl) }
         if ctrl && t.eq_ignore_ascii_case("z") { if shift { self.desfazer.refaz() } else { self.desfazer.desfaz() } return true }
         if ctrl && t.eq_ignore_ascii_case("y") { self.desfazer.refaz(); return true }

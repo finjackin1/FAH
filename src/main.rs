@@ -8,6 +8,7 @@ mod barra;
 mod cabo;
 mod desfazer;
 mod eq;
+mod guia;
 mod icones;
 mod inicio;
 mod janela;
@@ -31,24 +32,27 @@ fn zoom(w: &slint::Window, larg: u32, alt: u32) {
 }
 
 thread_local!(static RELOGIO: (Timer, Cell<Instant>, Cell<u32>, Cell<bool>) = (Timer::default(), Cell::new(Instant::now()), Cell::new(0), Cell::new(false)));
-/// The clock of the screens: each frame while the window shows, 4 times a second in the tray (presets still follow programs and outputs).
+/// The clock of the screens: 30 times a second while the window shows, 4 times a second in the tray (presets still follow programs and outputs).
 pub fn ritmo(visivel: bool) {
-    RELOGIO.with(|r| r.0.start(TimerMode::Repeated, Duration::from_millis(if visivel { 16 } else { 250 }), move || app(|a| {
+    RELOGIO.with(|r| r.0.start(TimerMode::Repeated, Duration::from_millis(if visivel { 32 } else { 250 }), move || app(|a| {
         a.olhar();
         let ui = a.ui();
         // every 1/8 s: a window fully behind others draws nothing
-        if visivel && RELOGIO.with(|r| r.2.get()) % 8 == 0 { let c = !provas::SEMPRE.load(std::sync::atomic::Ordering::Relaxed) && janela::coberta(&ui); RELOGIO.with(|r| r.3.set(c)) }
+        if visivel && RELOGIO.with(|r| r.2.get()) % 4 == 0 { let c = !provas::SEMPRE.load(std::sync::atomic::Ordering::Relaxed) && janela::coberta(&ui); RELOGIO.with(|r| r.3.set(c)) }
         let vendo = visivel && !ui.window().is_minimized() && !RELOGIO.with(|r| r.3.get());
         motor::MIC.vendo.store(vendo && a.mostra_mic(), std::sync::atomic::Ordering::Relaxed);
         let (dt, n) = RELOGIO.with(|r| (r.1.replace(Instant::now()).elapsed().as_secs_f32().min(0.1), r.2.replace(r.2.get().wrapping_add(1))));
         if !vendo { return }
-        if n % 8 == 0 { a.desfazer.olhar() }
+        if n % 4 == 0 { a.desfazer.olhar() }
+        // 30 times a second in use; half of it while the user is in another program
+        let passo = if provas::SEMPRE.load(std::sync::atomic::Ordering::Relaxed) || ui.window().with_winit_window(|w| w.has_focus()).unwrap_or(true) { 1 } else { 2 };
+        let (vez, dt) = (n % passo == 0, dt * passo as f32);
         // the one sliding out keeps moving too
         for t in [a.tela(), a.saindo()] { match t.as_str() {
-            "mixer" if n % 2 == 0 => a.mixer.quadro(dt * 2.),
-            "eq" if n % 2 == 0 => { a.eq.ouvir(); a.eq.espectro(dt * 2.) }
-            "inicio" if n % 2 == 0 => a.inicio.quadro(dt * 2.),
-            "ruido" if n % 6 == 0 => a.inicio.ao_vivo_passo(),
+            "mixer" if vez => a.mixer.quadro(dt),
+            "eq" if vez => { a.eq.ouvir(); a.eq.espectro(dt) }
+            "inicio" if vez => a.inicio.quadro(dt),
+            "ruido" if n % 3 == 0 => a.inicio.ao_vivo_passo(),
             _ => {}
         } }
     })));
@@ -58,6 +62,7 @@ fn eventos(ui: &Janela) {
     let (u, mods) = (ui.as_weak(), Cell::new(ModifiersState::empty()));
     ui.window().on_winit_window_event(move |w, ev| {
         let mut r = EventResult::Propagate;
+        if matches!(ev, Evento::Moved(_) | Evento::Resized(_) | Evento::Focused(_) | Evento::RedrawRequested) && let Some(ui) = u.upgrade() { janela::vigiar(&ui) }
         if matches!(ev, Evento::RedrawRequested) { provas::redesenho() }
         match ev {
             // zoom first, then Slint lays out the new size with it
@@ -68,7 +73,7 @@ fn eventos(ui: &Janela) {
             Evento::KeyboardInput { event: e, .. } => app(|a| {
                 if a.ajustes.gravando() { a.ajustes.tecla(e, mods.get()); r = EventResult::PreventDefault }
                 else if a.predefs.gravando() { a.predefs.gravar_tecla(e, mods.get()); r = EventResult::PreventDefault }
-                else if e.physical_key == PhysicalKey::Code(KeyCode::KeyC) && a.tela() == "inicio" && mods.get().is_empty() { if e.state == ElementState::Released { a.inicio.soltar() } else if !e.repeat && !a.cabo.aberto() { a.inicio.segurar(); } }
+                else if e.physical_key == PhysicalKey::Code(KeyCode::KeyC) && a.tela() == "inicio" && mods.get().is_empty() { if e.state == ElementState::Released { a.inicio.soltar() } else if !e.repeat && !a.cabo.aberto() && !a.guia.aberto() { a.inicio.segurar(); } }
                 if e.state == ElementState::Pressed { a.desfazer.mexeu(None) }
             }),
             Evento::MouseInput { state, button: MouseButton::Left | MouseButton::Right, .. } => app(|a| a.desfazer.mexeu(Some(*state == ElementState::Pressed))),
@@ -113,8 +118,8 @@ fn main() -> Result<(), slint::PlatformError> {
     eventos(&ui);
 
     let tam = texto("tam").unwrap_or("max".into());
-    if prova { let l = depois("--largura").and_then(|v| v.parse::<u32>().ok()).unwrap_or(1280); ui.window().set_size(slint::PhysicalSize::new(l, l * 9 / 16)) } else { janela::por_tamanho(&ui, &tam) }
-    if !(bandeja && sim(&estado("cfg")["minimizado"], true)) { ui.show()?; ritmo(true); App::aquecer() } else { ritmo(false) }
+    if prova && std::env::var_os("FAH_PONTO").is_none() { let l = depois("--largura").and_then(|v| v.parse::<u32>().ok()).unwrap_or(1280); ui.window().set_size(slint::PhysicalSize::new(l, l * 9 / 16)) } else { janela::por_tamanho(&ui, &tam) }
+    if !(bandeja && sim(&estado("cfg")["minimizado"], true)) { ui.show()?; ritmo(true); App::aquecer(); if !prova { app(|a| a.guia.primeira(a)) } } else { ritmo(false) }
     janela::enxugar_em(5);
     let _provas = depois("--fotos").map(|p| provas::fotografa(&ui, p)).or_else(|| tem("--testar").then(|| provas::testa(&ui))).or_else(|| depois("--entrar").map(|t| provas::entra(&ui, &t, nasceu)));
     let _filme = depois("--filme").map(|p| provas::filma(&ui, p));

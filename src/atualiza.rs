@@ -1,10 +1,10 @@
 //! Updates: looks at the project's own releases, downloads, checks and swaps FAH.exe (the old one is kept and comes back if anything fails).
-use fah::{base::{self, estado, log, sim}, motor::{self, instala, surround::elevado}, rede};
+use fah::{base::{self, estado, log, sim}, motor::{self, surround::elevado}, rede};
 use serde_json::Value;
 use std::{fs, path::{Path, PathBuf}, sync::{Mutex, atomic::{AtomicBool, Ordering::Relaxed}}, time::Duration};
 
-const API: &str = "https://api.github.com/repos/finjackin1/FAH-rust/releases/latest";
-pub const NOTAS: &str = "https://github.com/finjackin1/FAH-rust/releases/latest";
+const API: &str = "https://api.github.com/repos/finjackin1/FAH/releases/latest";
+pub const NOTAS: &str = "https://github.com/finjackin1/FAH/releases/latest";
 pub const VERSAO: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Clone, Default, PartialEq, Debug)]
@@ -26,7 +26,7 @@ fn mais_nova(v: &str) -> bool { partes(v) > partes(VERSAO) }
 fn ler_release(j: &Value) -> Result<(String, Option<(String, u64, String)>), String> {
     let v = j["tag_name"].as_str().filter(|v| partes(v).is_some()).ok_or("a resposta veio diferente do esperado")?.trim_start_matches('v').to_string();
     let z = j["assets"].as_array().into_iter().flatten().find(|a| a["name"].as_str().is_some_and(|n| n.starts_with("FAH") && n.ends_with("-win-x64.zip")));
-    let url = z.and_then(|z| Some((z["browser_download_url"].as_str().filter(|u| u.starts_with("https://github.com/finjackin1/FAH-rust/"))?.to_string(), z["size"].as_u64()?, z["digest"].as_str()?.strip_prefix("sha256:")?.to_string())));
+    let url = z.and_then(|z| Some((z["browser_download_url"].as_str().filter(|u| u.starts_with("https://github.com/finjackin1/FAH/"))?.to_string(), z["size"].as_u64()?, z["digest"].as_str()?.strip_prefix("sha256:")?.to_string())));
     Ok((v, url))
 }
 
@@ -68,7 +68,7 @@ fn buscar() -> Result<Option<String>, String> {
     let _ = fs::remove_dir_all(&aberto);
     Ok(Some(v))
 }
-fn parado() -> bool { let s = motor::situacao(); s.saida.is_none() && s.mic.is_none() && !instala::ocupado() }
+fn parado() -> bool { let s = motor::situacao(); s.saida.is_none() && s.mic.is_none() }
 fn instalar_sozinho(v: &str) {
     let marca = base::pasta("config").join("att-tentada.txt");
     let ja = fs::read_to_string(&marca).is_ok_and(|t| t.trim() == v);
@@ -82,7 +82,7 @@ fn instalar_sozinho(v: &str) {
 
 /// Swaps the files and reopens. The settings stay.
 pub fn instalar() {
-    let r = if !base::instalado() || !preparado().exists() { Err("não tem atualização pronta".to_string()) } else if instala::ocupado() { Err("o FAH está instalando um cabo; tente daqui a pouco".into()) } else {
+    let r = if !base::instalado() || !preparado().exists() { Err("não tem atualização pronta".to_string()) } else {
         trocar(&preparado(), &base::exe()).or_else(|e| { log(format!("trocar: {e}")); let a = format!("--trocar \"{}\"", preparado().display()); if elevado(&base::exe(), &a, 60) == Some(0) { Ok(()) } else { Err("não consegui trocar o arquivo".into()) } }) };
     match r {
         Err(e) => por(Estado::Erro(e)),
@@ -112,7 +112,7 @@ mod testes {
     use serde_json::json;
     #[test] fn versoes_e_release() {
         assert!(partes("v1.2.3") > partes("1.2.2") && partes("0.1.0") < partes("0.10") && partes("abc").is_none());
-        let j = json!({ "tag_name": "v9.0.1", "assets": [{ "name": "FAH-9.0.1-win-x64.zip", "size": 5, "digest": "sha256:ab", "browser_download_url": "https://github.com/finjackin1/FAH-rust/releases/download/v9.0.1/FAH-9.0.1-win-x64.zip" }] });
+        let j = json!({ "tag_name": "v9.0.1", "assets": [{ "name": "FAH-9.0.1-win-x64.zip", "size": 5, "digest": "sha256:ab", "browser_download_url": "https://github.com/finjackin1/FAH/releases/download/v9.0.1/FAH-9.0.1-win-x64.zip" }] });
         let (v, z) = ler_release(&j).unwrap(); assert_eq!((v.as_str(), z.unwrap().1, mais_nova(&v)), ("9.0.1", 5, true));
         let outro = json!({ "tag_name": "v9.0.1", "assets": [{ "name": "FAH-9-win-x64.zip", "size": 5, "digest": "sha256:ab", "browser_download_url": "https://exemplo.com/x.zip" }] });
         assert!(ler_release(&outro).unwrap().1.is_none() && ler_release(&json!({})).is_err());

@@ -5,7 +5,8 @@ import { TelaMixer, Mix } from "mixer.slint";
 import { TelaInicio, TelaRuido, Ini } from "inicio.slint";
 import { TelaAjustes, Aju, TelaCabo, Cab } from "ajustes.slint";
 import { TelaPredefs, Pd, Aq } from "predefs.slint";
-export { Eq, Mix, Editor, Moldura, Nav, Ini, Aju, Cab, Dica, Pd, Aq }
+import { TelaGuia, Gui } from "guia.slint";
+export { Eq, Mix, Editor, Moldura, Nav, Ini, Aju, Cab, Dica, Pd, Aq, Gui }
 
 export component Janela inherits Window {
     callback tecla(string, bool, bool) -> bool;        // key, ctrl, shift -> used
@@ -15,7 +16,7 @@ export component Janela inherits Window {
     default-font-family: Tema.fonte; default-font-size: 14px;
     forward-focus: foco;
     property <string> tela: Nav.tela;
-    property <bool> livre: Editor.chave == "" && !Pd.escrevendo && !Eq.salvando;
+    property <bool> livre: Editor.chave == "" && !Pd.escrevendo && !Eq.salvando && Mix.pop != "nome";
     // keys go back to the window when a text box closes or the screen changes
     changed livre => { if (root.livre) { foco.focus(); } }
     property <bool> nomeia: Pd.renomeia;
@@ -40,12 +41,16 @@ export component Janela inherits Window {
     if root.tela == "config" || Nav.sai == "config": TelaAjustes { x: root.onde("config"); width: 100%; height: 100%; }
     Dock { y: root.height - 72px; }
     if Pd.aberta: TelaPredefs { width: 100%; height: 100%; }
+    if Gui.aberto: TelaGuia { width: 100%; height: 100%; }
     if Cab.aberto: TelaCabo { y: 40px; width: 100%; height: root.height - 40px; }
     Barra { y: 0; }
     if Editor.chave != "": CaixaValor { }
     if Nav.recado != "": Rectangle { y: 56px; width: min(tr.preferred-width + 32px, root.width - 32px); height: tr.preferred-height + 16px; border-radius: min(20px, self.height / 2); background: Tema.bg3; drop-shadow-blur: 30px; drop-shadow-offset-y: 8px; drop-shadow-color: #00000080;
         tr := Rot { text: Nav.recado; font-size: 13px; } }
-    if Dica.texto != "": Rectangle { width: td.preferred-width + 20px; height: td.preferred-height + 14px; border-radius: 8px; background: Tema.bg2; border-width: 1px; border-color: #ffffff24;
-        x: clamp(Dica.x - self.width / 2, 6px, root.width - self.width - 6px); y: Dica.acima ? Dica.y - self.height - 8px : Dica.y + 8px;
-        td := Rot { text: Dica.texto; font-size: 12px; color: Tema.fg; } }
+    vd := Timer { interval: 700ms; running: Dica.texto != ""; triggered => { if (!Dica.viva) { Dica.texto = ""; } Dica.viva = false; } }
+    // whole on the screen: wraps when long, and goes to the other side of the button when it does not fit
+    if Dica.texto != "": Rectangle { width: min(td.preferred-width, 420px, root.width - 32px) + 20px; height: td.preferred-height + 14px; border-radius: 8px; background: Tema.bg2; border-width: 1px; border-color: #ffffff24;
+        property <length> em-cima: Dica.y - self.height - 8px; property <length> embaixo: Dica.y + 8px;
+        x: clamp(Dica.x - self.width / 2, 6px, root.width - self.width - 6px); y: (Dica.acima ? self.em-cima >= 6px : self.embaixo + self.height > root.height - 6px) ? self.em-cima : self.embaixo;
+        td := Rot { x: 10px; width: parent.width - 20px; wrap: word-wrap; text: Dica.texto; font-size: 12px; color: Tema.fg; } }
 }

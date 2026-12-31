@@ -1,20 +1,19 @@
 //! Virtual cables found by driver name (the user may rename "Line 1"). VAC, VB-CABLE and Voicemeeter (recorded as loopback).
-use super::aparelhos::{DESLIGADO, LIGADO, Ponta, listar, simulado, visivel};
-use crate::base::log;
-use std::{sync::mpsc, time::Duration};
+use super::{aparelhos::{DESLIGADO, LIGADO, Ponta, listar}, placa, surround, tela};
+use std::{collections::HashSet, sync::mpsc, time::Duration};
 use windows::{Win32::{Media::Audio::DEVICE_STATE_UNPLUGGED, System::Services::*}, core::w};
 
 /// `tocar` = what programs play into; `captar` = what is recorded from it (loopback: the same endpoint).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Cabo { pub marca: &'static str, pub tocar: Ponta, pub captar: Ponta, pub loopback: bool }
 pub const VAC: &str = "Virtual Audio Cable";
-impl Cabo { pub fn vac(&self) -> bool { self.marca == VAC } }
+impl Cabo { pub fn vac(&self) -> bool { self.marca == VAC } /** Stereo Mix of the sound card */ pub fn placa(&self) -> bool { self.marca == placa::MARCA } /** muted monitor */ pub fn tela(&self) -> bool { self.marca == tela::MARCA } }
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub enum Estado { #[default] Falta, Desativado, Servico, Achou }
 /// `desligados` = sides to turn on (state Desativado), `ids` = their endpoints.
 #[derive(Clone, Debug, PartialEq, Default)]
-pub struct Achado { pub estado: Estado, pub cabo: Option<Cabo>, pub marca: Option<&'static str>, pub desligados: Vec<String>, pub ids: Vec<String>, /** no VAC at all: VAC Lite may be installed for the mic */ pub pode_lite: bool }
+pub struct Achado { pub estado: Estado, pub cabo: Option<Cabo>, pub marca: Option<&'static str>, pub desligados: Vec<String>, pub ids: Vec<String> }
 
 pub fn familia(inter: &str) -> Option<&'static str> {
     let n = inter.to_lowercase();
@@ -85,7 +84,7 @@ pub fn escolher_mic(v: &[Ponta], som: Option<&Cabo>) -> Achado {
             return Achado { estado: Estado::Desativado, marca: Some(marca), desligados: off.iter().map(|p| onde(p)).collect(), ids: off.iter().map(|p| p.id.clone()).collect(), ..Default::default() };
         }
     }
-    Achado { pode_lite: !v.iter().any(|p| familia(&p.inter) == Some(VAC)), ..Default::default() }
+    Achado::default()
 }
 
 fn servico_rodando() -> bool {
@@ -106,12 +105,16 @@ pub fn pontas() -> Option<Vec<Ponta>> {
     });
     rx.recv_timeout(Duration::from_secs(3)).ok().flatten()
 }
-pub fn detectar() -> Achado {
-    let Some(v) = pontas() else { return Achado { estado: Estado::Servico, ..Default::default() } };
-    if simulado(true).is_none() { for p in v.iter().filter(|p| p.estado == LIGADO && sobra(p)) { log(format!("cabo: escondeu {}: {:?}", p.nome, visivel(&p.id, false).is_ok())) } }
-    escolher(&v)
+/// Cables that take 7.1. The others lose to the sound without a cable, which does the same and needs nothing.
+fn bons(v: &[Ponta], completo: bool) -> Vec<Ponta> { if completo { v.iter().filter(|p| familia(&p.inter) == Some(VAC) && !lite(&p.nome)).cloned().collect() } else { vec![] } }
+/// Cable for the sound: only one that takes 7.1.
+pub fn detectar() -> Achado { pontas().map_or(Achado { estado: Estado::Servico, ..Default::default() }, |v| { let a = escolher(&bons(&v, surround::completo())); if a.cabo.is_some() { a } else { tela::achado(&v).unwrap_or(a) } }) }
+/// Path of the clean voice: a line of the full VAC, then the sound card itself, then any other cable. `recusados` = Windows did not turn them on.
+fn ordem_mic(v: &[Ponta], som: Option<&Cabo>, completo: bool, recusados: &HashSet<String>, placa: impl FnOnce() -> Achado) -> Achado {
+    let serve = |a: &Achado| a.cabo.is_some() || !a.ids.is_empty() && !recusados.contains(&a.ids.join(","));
+    Some(escolher_mic(&bons(v, completo), som)).filter(serve).or_else(|| Some(placa()).filter(serve)).or_else(|| Some(escolher_mic(v, som)).filter(serve)).unwrap_or_default()
 }
-pub fn detectar_mic(som: Option<&Cabo>) -> Achado { pontas().map_or(Achado { estado: Estado::Servico, ..Default::default() }, |v| escolher_mic(&v, som)) }
+pub fn detectar_mic(som: Option<&Cabo>, recusados: &HashSet<String>) -> Achado { pontas().map_or(Achado { estado: Estado::Servico, ..Default::default() }, |v| ordem_mic(&v, som, surround::completo(), recusados, || placa::detectar(&v))) }
 
 #[cfg(test)]
 mod testes {
@@ -136,9 +139,24 @@ mod testes {
         let mut v = vac("Line 1", 1).to_vec(); v.extend([p("CABLE Input", "VB-Audio Virtual Cable", true, 1), p("CABLE Output", "VB-Audio Virtual Cable", false, 1), p("CABLE In 16ch", "VB-Audio Virtual Cable", true, 1)]);
         let a = escolher(&v); assert_eq!(a.marca, Some("VB-CABLE")); assert_eq!(escolher_mic(&v, a.cabo.as_ref()).marca, Some(VAC));
     }
+    #[test] fn som_so_com_7_1_e_mic_pelo_melhor_caminho() {
+        let vb = [p("CABLE Input", "VB-Audio Virtual Cable", true, 1), p("CABLE Output", "VB-Audio Virtual Cable", false, 1)];
+        let mut v = vb.to_vec();
+        assert_eq!(escolher(&bons(&v, false)).estado, Estado::Falta);                                   // VB-CABLE: the sound goes without a cable
+        let (r, nada) = ("Realtek(R) Audio", HashSet::new());
+        let placa = |e| [p("Mixagem estéreo", r, false, e), p("Alto-falantes", r, true, 8)];
+        let mic = |v: &[Ponta], c, rec: &HashSet<String>| ordem_mic(v, None, c, rec, || placa::escolher(v));
+        assert_eq!(mic(&v, false, &nada).marca, Some("VB-CABLE"));
+        v.extend(placa(DESLIGADO));
+        let a = mic(&v, false, &nada); assert_eq!((a.marca, a.ids.len()), (Some(placa::MARCA), 1));
+        assert_eq!(mic(&v, false, &HashSet::from([a.ids.join(",")])).marca, Some("VB-CABLE"));          // Windows refused it: next one
+        v.extend(vac("Line 1", 1));
+        assert_eq!(escolher(&bons(&v, true)).marca, Some(VAC));                                         // full VAC with one line only still wins
+        assert_eq!((mic(&v, true, &nada).marca, mic(&v, false, &nada).marca), (Some(VAC), Some(placa::MARCA)));
+    }
     #[test] fn sem_cabo_e_voicemeeter() {
         assert_eq!(escolher(&[p("Alto-falantes", "Realtek", true, 1)]).estado, Estado::Falta);
-        assert!(escolher_mic(&[], None).pode_lite);
+        assert_eq!(escolher_mic(&[], None).estado, Estado::Falta);
         assert!(escolher(&[p("Voicemeeter Input", "VB-Audio Voicemeeter VAIO", true, 1)]).cabo.unwrap().loopback);
         assert!(lite("Virtual Audio Cable Lite") && !lite("Satellite"));
     }

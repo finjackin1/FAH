@@ -7,7 +7,7 @@ export global Aju {
     in property <string> titulo; in property <string> versao; in property <string> sub; in property <string> botao; in property <int> ic-botao;   // 0 download, 1 restart, 2 busy
     in property <bool> ocupado; in property <bool> pronta; in property <bool> pode: true; in property <bool> em-dia; in property <bool> erro; in property <bool> notas; in property <float> barra;
     in property <bool> automatico; in property <bool> inicio; in property <bool> rapido;
-    callback auto(); callback procurar(); callback o-que-mudou(); callback muda-inicio(); callback muda-rapido(); callback cabo();
+    callback auto(); callback procurar(); callback o-que-mudou(); callback muda-inicio(); callback muda-rapido(); callback muda-roda(); callback guia(); in property <bool> roda;
     // hotkey being made
     in property <int> grava;               // 0 no, 1 first box, 2 second box
     in property <[string]> t1; in property <string> t2; in property <string> msg; in property <int> acao: -1; in property <bool> pronto; in property <bool> falta;
@@ -64,8 +64,9 @@ export component TelaAjustes inherits Rectangle {
         Rectangle { x: 0; y: parent.height - 3px; height: 3px; width: parent.width * Aju.barra; background: Tema.som; animate width { duration: 250ms; } } }
     Grupo { x: root.x0; y: 275px; width: root.ce; height: 17px; icone: @image-url("icones/p-app.svg"); nome: "Geral"; cor: #30d158; }
     Peca { x: root.x0; y: 300px; width: (root.ce - 8px) / 2; height: 79.2px; icone: @image-url("icones/c-power.svg"); nome: "Iniciar com o Windows"; cor: #30d158; on: Aju.inicio; dica: "INICIAR COM O WINDOWS\nO FAH abre sozinho quando o PC liga"; clicado => { Aju.muda-inicio(); } }
-    Peca { x: root.x0 + (root.ce + 8px) / 2; y: 300px; width: (root.ce - 8px) / 2; height: 79.2px; icone: @image-url("icones/c-cabo.svg"); nome: "Cabo virtual"; cor: #bf5af2; chave: false; dica: "CABO VIRTUAL\nProcura o cabo de novo e mostra o que funciona"; clicado => { Aju.cabo(); } }
+    Peca { x: root.x0 + (root.ce + 8px) / 2; y: 300px; width: (root.ce - 8px) / 2; height: 79.2px; icone: @image-url("icones/alto.svg"); nome: "Volume na barra"; cor: Tema.som; on: Aju.roda; dica: "VOLUME NA BARRA DE TAREFAS\nRodinha do mouse no ícone de um programa que está tocando muda o volume dele"; clicado => { Aju.muda-roda(); } }
     if Aju.inicio: Peca { x: root.x0; y: 387.2px; width: root.ce; height: 44px; deitada: true; icone: @image-url("icones/c-raio.svg"); nome: "Iniciar mais rápido"; cor: #30d158; on: Aju.rapido; dica: "INICIAR MAIS RÁPIDO\nTira a espera que o Windows põe antes de abrir os programas do início\nVale para todos os seus programas de início"; clicado => { Aju.muda-rapido(); } }
+    Peca { x: root.x0; y: Aju.inicio ? 439.2px : 387.2px; width: root.ce; height: 44px; deitada: true; chave: false; icone: @image-url("icones/info.svg"); nome: "Conhecer o FAH"; dica: "CONHECER O FAH\nMostra de novo o que cada aba faz. Também abre com F1"; clicado => { Aju.guia(); } }
     // hotkeys
     property <length> xd: root.x0 + root.ce + 20px;
     Grupo { x: root.xd; y: 127px; width: root.cd; height: 17px; icone: @image-url("icones/c-tecla.svg"); nome: "Atalhos"; cor: Tema.som; }
@@ -107,7 +108,7 @@ export component TelaCabo inherits Rectangle {
     TouchArea { }
     property <color> cor: Cab.cor == 1 ? #30d158 : Cab.cor == 2 ? Tema.perigo : Tema.som;
     property <length> an: Cab.mais && Cab.manual ? 72px : 96px; animate an { duration: 300ms; easing: Tema.curva; }
-    property <length> alt: root.an + 460px + (Cab.mais && Cab.manual ? 140px : 0px) + (Cab.manual ? 44px : 0px) - 64px; animate alt { duration: 300ms; easing: Tema.curva; }
+    property <length> alt: root.an + 460px + (Cab.mais && Cab.manual ? 36px : 0px) + (Cab.manual ? 44px : 0px) - 64px; animate alt { duration: 300ms; easing: Tema.curva; }
     Rectangle { x: (root.width - 440px) / 2; width: 440px; y: max(8px, (root.height - root.alt) / 2); height: root.alt;
         an := Rectangle { x: (parent.width - self.width) / 2; y: 0; width: root.an; height: root.an;
             Rectangle { border-radius: self.width / 2; border-width: 4px; border-color: Cab.cor == 0 ? Tema.bg2 : root.cor; }
@@ -120,7 +121,7 @@ export component TelaCabo inherits Rectangle {
         Rectangle { y: root.an + 124px; height: 176px; border-radius: 12px; background: Tema.bg;
             for l[i] in Cab.linhas: Rectangle { y: i * 44px; height: 44px; property <color> c: l.st == 2 ? #30d158 : l.st == 4 ? Tema.perigo : l.st == 0 ? Tema.fg3 : Tema.fg2;
                 if i > 0: Rectangle { y: 0; height: 1px; background: Tema.linha; }
-                Ico { x: 16px; source: i == 0 ? @image-url("icones/cb-cabo.svg") : i == 1 ? @image-url("icones/cb-mic.svg") : i == 2 ? @image-url("icones/cb-sete.svg") : @image-url("icones/cb-nuvem.svg"); tam: 18px; cor: Tema.fg3; }
+                Ico { x: 16px; source: i == 0 ? @image-url("icones/alto.svg") : i == 1 ? @image-url("icones/cb-mic.svg") : i == 2 ? @image-url("icones/cb-sete.svg") : @image-url("icones/cb-nuvem.svg"); tam: 18px; cor: Tema.fg3; }
                 Rot { x: 46px; text: l.nome; font-weight: 600; color: l.st == 0 ? Tema.fg2 : Tema.fg; }
                 tx := Rot { x: parent.width - 16px - self.width; text: l.texto; font-size: 12px; color: parent.c; }
                 if l.st == 1: Girando { x: tx.x - 22px; source: @image-url("icones/cb-gira.svg"); tam: 16px; cor: Tema.fg2; }
@@ -133,10 +134,10 @@ export component TelaCabo inherits Rectangle {
                     Rot { text: b.nome; font-weight: 600; color: b.forte ? black : Tema.fg; } }
                 tb := TouchArea { mouse-cursor: pointer; clicked => { Cab.aperta(b.id); } } } }
         if Cab.manual: Rectangle { y: root.an + 376px; width: 200px; height: 28px; border-radius: 8px; background: tm.has-hover ? Tema.controle : transparent;
-            Ico { x: 6px; source: Cab.mais ? @image-url("icones/seta-baixo.svg") : @image-url("icones/cb-seta.svg"); tam: 14px; cor: Tema.fg2; } Rot { x: 26px; text: "Ou instale outro cabo pelo site"; font-size: 12px; color: Tema.fg2; }
+            Ico { x: 6px; source: Cab.mais ? @image-url("icones/seta-baixo.svg") : @image-url("icones/cb-seta.svg"); tam: 14px; cor: Tema.fg2; } Rot { x: 26px; text: "Cabo que serve"; font-size: 12px; color: Tema.fg2; }
             tm := TouchArea { mouse-cursor: pointer; clicked => { Cab.mais = !Cab.mais; } } }
-        if Cab.manual && Cab.mais: Rectangle { y: root.an + 412px; height: 156px; border-radius: 12px; background: Tema.bg;
-            for s[i] in [{ n: "VB-CABLE", d: "Grátis. É o que o FAH instala sozinho." }, { n: "Virtual Audio Cable", d: "Pago. O único com Som 7.1 completo." }, { n: "Voicemeeter Banana", d: "Grátis. Mesa de som com cabos inclusos." }]: Rectangle { y: i * 52px; height: 52px;
+        if Cab.manual && Cab.mais: Rectangle { y: root.an + 412px; height: 52px; border-radius: 12px; background: Tema.bg;
+            for s[i] in [{ n: "Virtual Audio Cable", d: "Pago. Som 7.1 e microfone. Baixe pelo site." }]: Rectangle { y: i * 52px; height: 52px;
                 if i > 0: Rectangle { y: 0; height: 1px; background: Tema.linha; }
                 nm := Rot { x: 16px; y: 7px; height: 19px; text: s.n; font-weight: 600; } Rot { x: 16px; y: 28px; height: 16px; text: s.d; font-size: 12px; color: Tema.fg2; }
                 if i == 0: Rectangle { x: 24px + nm.preferred-width; y: 7px; width: 88px; height: 19px; border-radius: 5px; background: Tema.som.with-alpha(0.16); Rot { text: "Recomendado"; font-size: 11px; font-weight: 600; color: Tema.som; } }

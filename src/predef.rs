@@ -202,10 +202,21 @@ pub fn tecla(e: &mut Value, n: &str, t: &str) -> Option<String> {
 }
 pub fn programa(e: &mut Value, x: &str, r: Value) { let m = obj(e, "programas"); if r.is_null() { m.shift_remove(x); } else { m.insert(x.into(), r); } }
 
-/// "Alto-falantes (JBL Flip 7)" -> "JBL Flip 7", unless another known output would get the same short name.
+/// "Alto-falantes (VK S1)" -> "Alto-falantes": the part the user gives.
+pub fn primeiro(n: &str) -> &str { n.trim_end().strip_suffix(')').and_then(|x| x.rfind(" (").map(|i| x[..i].trim())).filter(|x| !x.is_empty()).unwrap_or(n) }
+/// Names Windows gives to anything: they say nothing about the device.
+const COMUNS: [&str; 29] = ["alto-falantes", "alto-falante", "alto falantes", "fones de ouvido", "fone de ouvido", "fones de ouvido com microfone", "saída digital", "saída de linha", "áudio digital", "áudio digital (hdmi)", "áudio digital (s/pdif)", "microfone", "headset", "microfone do headset", "conjunto de microfones", "entrada", "entrada de linha",
+    "speakers", "speaker", "headphones", "headphone", "earphones", "digital output", "digital audio (s/pdif)", "digital audio (hdmi)", "line out", "microphone", "headset microphone", "line in"];
+/// Name to show: the one the user gave ("Meu fone (JBL Flip 7)" -> "Meu fone"), or the device's while it has none ("Alto-falantes (JBL Flip 7)" ->
+/// "JBL Flip 7"). Whole when another known one would get the same.
 pub fn curto(n: &str, outros: &[String]) -> String {
-    fn meio(n: &str) -> Option<&str> { let t = n.trim_end(); let i = t.find('(')?; Some(t.strip_suffix(')')?[i + 1..].trim()).filter(|c| !c.is_empty()) }
-    match meio(n) { Some(c) if !outros.iter().any(|x| x != n && meio(x) == Some(c)) => c.into(), _ => n.into() }
+    fn meio(n: &str) -> &str {
+        let p = primeiro(n);
+        if p == n || !COMUNS.contains(&p.to_lowercase().as_str()) { return p }
+        n[p.len()..].trim().strip_prefix('(').and_then(|x| x.strip_suffix(')')).map(str::trim).filter(|x| !x.is_empty()).unwrap_or(n)
+    }
+    let m = meio(n);
+    if outros.iter().any(|x| x != n && meio(x) == m) { n.into() } else { m.into() }
 }
 
 fn bandas(v: &Value) -> Vec<Banda> { v.as_array().into_iter().flatten().map(|b| Banda { t: tipo(&b["t"]), f: num(&b["f"], 1000.), g: num(&b["g"], 0.), q: num(&b["q"], 1.), on: crate::base::sim(&b["on"], true) }).collect() }
@@ -369,7 +380,10 @@ mod testes {
         assert_eq!((num(&f["pre"], 0.), num(&f["bandas"][0]["g"], 0.), num(&f["bandas"][0]["q"], 0.), f["bandas"][1]["t"].as_str()), (-3.5, -4.2, 0.7, Some("pb")));
     }
     #[test] fn nome_curto() {
-        let l = ["Alto-falantes (JBL Flip 7)".to_string(), "Fone (AMD)".into(), "HDMI (AMD)".into()];
+        let v = |n: &str| curto(n, &[]);
+        assert_eq!((v("Alto-falantes (CX31993+MAX97220 PRO)"), v("AMPDAC (CX31993+MAX97220 PRO)"), v("AOC (AMD High Definition Audio Device)")), ("CX31993+MAX97220 PRO".into(), "AMPDAC".into(), "AOC".into()));
+        assert_eq!((v("Alto-falantes (Realtek(R) Audio)"), v("Áudio digital (S/PDIF) (Placa X)"), v("Fone")), ("Realtek(R) Audio".into(), "Placa X".into(), "Fone".into()));
+        let l = ["Alto-falantes (JBL Flip 7)".to_string(), "Fone (AMD)".into(), "Fone (USB)".into()];
         assert_eq!((curto(&l[0], &l), curto(&l[1], &l), curto("Fone", &l)), ("JBL Flip 7".into(), "Fone (AMD)".into(), "Fone".into()));
     }
 }

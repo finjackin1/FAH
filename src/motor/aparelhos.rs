@@ -25,7 +25,7 @@ pub struct Ponta { pub id: String, pub nome: String, pub inter: String, pub said
 pub const LIGADO: u32 = DEVICE_STATE_ACTIVE.0;
 pub const DESLIGADO: u32 = DEVICE_STATE_DISABLED.0;
 impl Ponta {
-    pub fn cabo(&self) -> bool { super::cabos::familia(&self.inter).is_some() }
+    pub fn cabo(&self) -> bool { super::cabos::familia(&self.inter).is_some() || super::placa::minha(&self.id) || super::tela::ativa(&self.id) }
     /// "Line 1 (Virtual Audio Cable)" -> "Line 1"
     pub fn desc(&self) -> &str { self.nome.strip_suffix(')').and_then(|n| n.strip_suffix(self.inter.as_str())).and_then(|n| n.strip_suffix('(')).map_or(self.nome.as_str(), str::trim) }
 }
@@ -92,6 +92,16 @@ pub fn prender(pid: u32, saida: bool, id: Option<&str>) -> Result<()> {
     }
 }
 
+/// The part of the name before the "(driver)".
+pub const DESC: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0), pid: 2 };
+/// New name of a device, like in the Sound panel.
+pub fn renomear(id: &str, nome: &str) -> Result<()> {
+    #[repr(C)] struct Pv { vt: u16, r: [u16; 3], p: *const u16, x: u64 }
+    let n = HSTRING::from(nome);
+    let v = Pv { vt: 31, r: [0; 3], p: n.as_ptr(), x: 0 };                       // VT_LPWSTR
+    unsafe { politica()?.SetPropertyValue(PCWSTR(HSTRING::from(id).as_ptr()), 0, &DESC as *const _ as _, &v as *const _ as _).ok() }
+}
+
 /// Endpoint on / off, like "Disable" in the Sound panel.
 pub fn visivel(id: &str, v: bool) -> Result<()> { if simulado(true).is_some() { return Ok(()) } unsafe { politica()?.SetEndpointVisibility(PCWSTR(HSTRING::from(id).as_ptr()), v as i32).ok() } }
 
@@ -103,12 +113,14 @@ pub fn padrao_papel(saida: bool, papel: i32) -> Option<String> {
 }
 pub fn padrao(saida: bool) -> Option<String> { padrao_papel(saida, 1) }
 /// Discord and others follow the "communications" default, not the main one.
-pub fn todos_em(id: &str, saida: bool) -> bool { (0..3).all(|p| padrao_papel(saida, p).is_none_or(|x| x == id)) }
-fn definir_papel(id: &str, saida: bool, papel: i32) -> Result<()> {
+/// A monitor standing in for a cable takes the main roles only: calls stay on the real output.
+fn papeis(id: &str) -> std::ops::Range<i32> { if super::tela::ativa(id) { 0..2 } else { 0..3 } }
+pub fn todos_em(id: &str, saida: bool) -> bool { papeis(id).all(|p| padrao_papel(saida, p).is_none_or(|x| x == id)) }
+pub fn definir_papel(id: &str, saida: bool, papel: i32) -> Result<()> {
     if let Some(f) = simulado(saida) { if papel == 1 { let _ = std::fs::write(f, id); } return Ok(()) }
     unsafe { politica()?.SetDefaultEndpoint(PCWSTR(HSTRING::from(id).as_ptr()), papel).ok() }
 }
-pub fn definir(id: &str, saida: bool) -> Result<()> { for p in 0..3 { definir_papel(id, saida, p)? } Ok(()) }
+pub fn definir(id: &str, saida: bool) -> Result<()> { for p in papeis(id) { definir_papel(id, saida, p)? } Ok(()) }
 pub fn e_padrao(id: &str) -> bool { (0..3).any(|p| [true, false].iter().any(|s| padrao_papel(*s, p).as_deref() == Some(id))) }
 
 /// What the Windows default was before FAH, on disk: given back on exit, by the guardian after a crash, or at the next start.
@@ -133,7 +145,7 @@ impl Guarda {
     /// The user picked another device while FAH runs: exit goes back to this one.
     pub fn novo_original(&self, id: &str) {
         let _t = self.trava.lock();
-        if self.pendente() { let _ = base::gravar(&base::dados(self.arq), &json!({ "saida": id, "papeis": [id, id, id] }).to_string()); }
+        if self.pendente() { let _ = base::gravar(&base::dados(self.arq), &json!({ "saida": id, "papeis": [Some(id.to_string()), Some(id.to_string()), if super::tela::em_uso() { padrao_papel(self.saida, 2) } else { Some(id.to_string()) }] }).to_string()); }
     }
     pub fn devolver(&self) -> bool {
         let _t = self.trava.lock();

@@ -24,16 +24,24 @@ pub fn por_vol(ap: &str, x: &str, v: Vol) {
     drop(m);
     MESA.fazer(|_| {});                                    // holds or frees the program's volume now
 }
+/// A device got another name.
+pub fn renomear(a: &str, b: &str) { let mut m = VOLS.lock().unwrap(); *m = std::mem::take(&mut *m).into_iter().map(|(k, v)| (match k.rsplit_once('|') { Some((ap, x)) if ap == a => chave(b, x), _ => k }, v)).collect() }
 fn proprias_de(x: Option<&str>) -> bool { let (m, v) = (VOLS.lock().unwrap(), VIVAS.lock().unwrap()); v.iter().any(|k| m.get(k).is_some_and(Vol::proprio) && x.is_none_or(|x| k.rsplit_once('|').is_some_and(|k| k.1.eq_ignore_ascii_case(x)))) }
 /// Some live copy has its own audible volume.
 pub fn proprias() -> bool { proprias_de(None) }
 pub fn independente(x: &str) -> bool { proprias_de(Some(x)) }
 /// (undo, volume) of one packet: the copy arrives with the program's own volume already applied.
 fn ganho(ap: &str, x: &str) -> (f32, f32) {
-    let c = vol(ap, x);
-    if !independente(x) { return (1., if c.segue { 1. } else { 0. }) }
+    let (c, k) = (vol(ap, x), super::direto::fator(x));
+    if !independente(x) { return (k, if c.segue { 1. } else { 0. }) }
     let s = MESA.sessoes.lock().unwrap().get(&x.to_lowercase()).copied();
-    (s.map_or(1., |s| if s.1 || s.0 <= 0. { 1. } else { (1. / s.0).min(1. / PISO) }), if c.segue { s.map_or(1., |s| if s.3 { 0. } else { s.2 }) } else if c.mudo { 0. } else { c.vol as f32 / 100. })
+    (k * s.map_or(1., |s| if s.1 || s.0 <= 0. { 1. } else { (1. / s.0).min(1. / PISO) }), if c.segue { s.map_or(1., |s| if s.3 { 0. } else { s.2 }) } else if c.mudo { 0. } else { c.vol as f32 / 100. })
+}
+
+/// The same for the sound without a cable: the program at the volume the user gave it.
+pub fn ganho_direto(x: &str) -> (f32, f32) {
+    let s = if independente(x) { MESA.sessoes.lock().unwrap().get(&x.to_lowercase()).copied() } else { None };
+    s.filter(|s| s.0 > 0. && !s.1).map_or((1. / super::direto::K, 1.), |s| ((1. / s.0).min(1. / PISO) / super::direto::K, if s.3 { 0. } else { s.2 }))
 }
 
 /// Saved lists: clones {program: [device names]}, micinjeta [programs], bypass {som: [ids], mic: [ids]}.
@@ -157,5 +165,5 @@ impl Copias {
 }
 fn copiar(pid: u32, ap: &str, x: &str, l: &Arc<Leitor>, nivelar: bool) -> Option<Copia> {
     let (a, b) = (ap.to_string(), x.to_string());
-    Copia::abrir(pid, l.clone(), Box::new(move || ganho(&a, &b)), nivelar).inspect_err(|e| log(format!("copiar {x} ({pid}) para {ap}: {e}"))).ok()
+    Copia::abrir(pid, l.clone(), Box::new(move || ganho(&a, &b)), nivelar, None).inspect_err(|e| log(format!("copiar {x} ({pid}) para {ap}: {e}"))).ok()
 }

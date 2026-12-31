@@ -1,20 +1,25 @@
 //! One sound path: Entrada (cable or mic) -> effects -> readers of one or more Saidas. All 48 kHz float; Windows converts other rates.
-use super::aparelhos::{Ponta, abrir, com, formato};
-use crate::util::F32;
+use super::{aparelhos::{Ponta, abrir, com, formato}, placa::Pino, programa::Desfaz, tela};
+use crate::util::{F32, agora, sanear};
 use std::{sync::{Arc, Mutex, MutexGuard, atomic::{AtomicBool, AtomicU64, Ordering::Relaxed}, mpsc}, thread::JoinHandle, time::Instant};
 use windows::{
     Win32::{
         Foundation::{CloseHandle, HANDLE},
         Media::Audio::*,
-        System::{Com::{CLSCTX_ALL, CoTaskMemFree}, Threading::{AvSetMmThreadCharacteristicsW, CreateEventW, SetEvent, WaitForSingleObject}},
+        System::{Com::{CLSCTX_ALL, CoTaskMemFree}, Threading::{AvSetMmThreadCharacteristicsW, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateEventW, CreateWaitableTimerExW, SetEvent, SetWaitableTimer, TIMER_ALL_ACCESS, WaitForSingleObject}},
     },
     core::{Error, Result, w},
 };
 
 pub const TAXA: usize = 48000;
 fn tranca<T>(m: &Mutex<T>) -> MutexGuard<'_, T> { m.lock().unwrap_or_else(|e| e.into_inner()) }
-/// "Pro Audio" priority for this thread.
-pub fn urgente() { let mut i = 0; unsafe { let _ = AvSetMmThreadCharacteristicsW(w!("Pro Audio"), &mut i); } }
+/// "Pro Audio" priority for this thread. Numbers too small to hear count as zero: the tail of a filter in silence would make the processor crawl.
+pub fn urgente() {
+    let mut i = 0;
+    unsafe { let _ = AvSetMmThreadCharacteristicsW(w!("Pro Audio"), &mut i); }
+    #[cfg(target_arch = "x86_64")]
+    unsafe { let mut m = 0u32; std::arch::asm!("stmxcsr [{}]", in(reg) &mut m, options(nostack)); m |= 0x8040; std::arch::asm!("ldmxcsr [{}]", in(reg) &m, options(nostack)); }
+}
 
 /// Windows event that wakes an audio thread; closed when the last owner leaves.
 pub struct Sinal(pub HANDLE);
@@ -45,7 +50,7 @@ impl Fio {
 
 /// Queue between two clocks: each card runs at its own speed, so the reader follows the queue level at 1 +-0.5 % with 4-point Hermite
 /// interpolation. An empty queue fades out, refills and fades in (no clicks); each miss raises the reserve by 5 ms, up to 60.
-pub struct Leitor { i: Mutex<Fila>, pub volume: F32, pub mudo: AtomicBool, pub faltas: AtomicU64 }
+pub struct Leitor { i: Mutex<Fila>, pub volume: F32, pub mudo: AtomicBool, pub faltas: AtomicU64, /** volume of the last block */ g: F32 }
 struct Fila { buf: Vec<[f32; 2]>, ini: usize, n: usize, alvo: usize, src: Vec<[f32; 2]>, frac: f64, r: f64, preparando: bool, lidos: u64 }
 const MS: usize = TAXA / 1000;
 
@@ -55,7 +60,18 @@ impl Fila {
 }
 impl Leitor {
     pub fn novo(alvo_ms: usize) -> Arc<Self> {
-        Arc::new(Self { i: Mutex::new(Fila { buf: vec![[0.; 2]; TAXA * 2], ini: 0, n: 0, alvo: alvo_ms * MS, src: Vec::with_capacity(8192), frac: 0., r: 1., preparando: true, lidos: 0 }), volume: F32::novo(1.), mudo: Default::default(), faltas: Default::default() })
+        Arc::new(Self { i: Mutex::new(Fila { buf: vec![[0.; 2]; TAXA * 2], ini: 0, n: 0, alvo: alvo_ms * MS, src: Vec::with_capacity(8192), frac: 0., r: 1., preparando: true, lidos: 0 }), volume: F32::novo(1.), mudo: Default::default(), faltas: Default::default(), g: F32::novo(f32::NAN) })
+    }
+    /// Adds this reader to `soma`; volume and mute change along the block, without a click.
+    fn somar(&self, soma: &mut [f32], tmp: &mut [f32]) {
+        let toca = self.ler(tmp);
+        let para = if self.mudo.load(Relaxed) { 0. } else { self.volume.ler() };
+        let de = self.g.ler(); let de = if de.is_finite() { de } else { para };
+        self.g.por(para);
+        if !toca || (de == 0. && para == 0.) { return }
+        if de == para { for (s, t) in soma.iter_mut().zip(tmp) { *s += *t * para } return }
+        let (d, mut g) = ((para - de) / (tmp.len() / 2) as f32, de);
+        for (s, t) in soma.chunks_exact_mut(2).zip(tmp.chunks_exact(2)) { g += d; s[0] += t[0] * g; s[1] += t[1] * g }
     }
     pub fn empurrar(&self, lr: &[f32]) {
         let mut f = tranca(&self.i);
@@ -90,8 +106,9 @@ impl Leitor {
             f.preparando = true;
             if f.lidos > 100 { f.alvo = (f.alvo + 5 * MS).min(60 * MS).max(f.alvo) }
             f.puxar(f.n);
+            if let Some(u) = f.src.last().copied() { while f.src.len() < 97 { f.src.push(u) } }      // almost nothing left: the last sample fades instead of snapping to zero
             let k = (f.src.len() - 1).min(q);
-            if k < 8 { return false }
+            if k < 2 { return false }
             para.fill(0.);
             for (i, o) in para.chunks_exact_mut(2).take(k).enumerate() { let w = (std::f32::consts::FRAC_PI_2 * i as f32 / (k - 1) as f32).cos(); o[0] = f.src[i + 1][0] * w; o[1] = f.src[i + 1][1] * w }
             return true;
@@ -135,17 +152,20 @@ fn cliente(id: &str, loopback: bool, ms: i64, s: &Sinal) -> Result<(IAudioClient
 pub type AoPerder = Box<dyn FnOnce(Error) + Send>;
 
 /// A device FAH plays to: the sum of its readers.
-pub struct Saida { pub nome: String, pub id: String, pub canais: usize, leitores: Arc<Mutex<Vec<Arc<Leitor>>>>, pub pico: Arc<F32>, _fio: Fio }
+pub struct Saida { pub nome: String, pub id: String, pub canais: usize, leitores: Arc<Mutex<Vec<Arc<Leitor>>>>, antes: Arc<Mutex<Vec<Arc<Leitor>>>>, pub pico: Arc<F32>, _fio: Fio }
 impl Saida {
-    pub fn abrir(p: &Ponta, perder: AoPerder) -> Result<Self> {
+    pub fn abrir(p: &Ponta, perder: AoPerder) -> Result<Self> { Self::abrir_com(p, None, perder) }
+    /// efeito = runs here over the sum of the readers of `antes`; the other readers join after it.
+    pub fn abrir_com(p: &Ponta, mut efeito: Option<Efeito>, perder: AoPerder) -> Result<Self> {
         let leitores: Arc<Mutex<Vec<Arc<Leitor>>>> = Default::default();
+        let antes: Arc<Mutex<Vec<Arc<Leitor>>>> = Default::default();
         let pico = Arc::new(F32::default());
-        let (id, ls, pk) = (p.id.clone(), leitores.clone(), pico.clone());
+        let (id, ls, an, pk) = (p.id.clone(), leitores.clone(), antes.clone(), pico.clone());
         let (_fio, canais) = Fio::novo("saida", move |s| {
             let (c, canais, _) = cliente(&id, false, 20, s)?;
             let (r, vol): (IAudioRenderClient, ISimpleAudioVolume) = unsafe { (c.GetService()?, c.GetService()?) };
             let tam = unsafe { c.GetBufferSize()? } as usize;
-            let (mut soma, mut tmp) = (vec![0f32; tam * 2], vec![0f32; tam * 2]);
+            let (mut soma, mut tmp, mut quietos) = (vec![0f32; tam * 2], vec![0f32; tam * 2], 0usize);
             unsafe { c.Start()? }
             let mut volta = move || -> Result<()> {
                 unsafe {
@@ -153,8 +173,17 @@ impl Saida {
                     if q == 0 { return Ok(()) }
                     let (soma, tmp) = (&mut soma[..q * 2], &mut tmp[..q * 2]);
                     soma.fill(0.);
+                    let mut somar = |soma: &mut [f32], lst: Vec<Arc<Leitor>>| for l in &lst { l.somar(soma, tmp) };
+                    if let Some(f) = &mut efeito {
+                        let lst = tranca(&an).clone();
+                        somar(soma, lst);
+                        // rests after 6 s like Entrada, but only on real silence: a program at 1 % in the Mixer is still heard
+                        if soma.iter().any(|v| v.abs() > 1e-7) { quietos = 0 } else { quietos += q }
+                        if quietos > 6 * TAXA { soma.fill(0.) } else { for b in soma.chunks_mut(2048) { f(None, b) } }
+                    }
                     let lst = tranca(&ls).clone();
-                    for l in &lst { if l.ler(tmp) && !l.mudo.load(Relaxed) { let v = l.volume.ler(); for (s, t) in soma.iter_mut().zip(&*tmp) { *s += t * v } } }
+                    somar(soma, lst);
+                    sanear(soma);
                     pk.pico(soma.iter().fold(0., |a, v| a.max(v.abs())));
                     let b = std::slice::from_raw_parts_mut(r.GetBuffer(q as u32)? as *mut f32, q * canais);
                     match canais { 2 => b.copy_from_slice(soma), 1 => for (o, x) in b.iter_mut().zip(soma.chunks_exact(2)) { *o = 0.5 * (x[0] + x[1]) },
@@ -172,10 +201,47 @@ impl Saida {
                 }
             }))
         })?;
-        Ok(Self { nome: p.nome.clone(), id: p.id.clone(), canais, leitores, pico, _fio })
+        Ok(Self { nome: p.nome.clone(), id: p.id.clone(), canais, leitores, antes, pico, _fio })
     }
+    /// Output with nothing plugged in, straight on the driver: 20 ms ahead of the card, silence right after it.
+    pub fn abrir_placa(p: &Ponta, caminho: String, perder: AoPerder) -> Result<Self> {
+        const FRENTE: usize = 20 * MS;
+        let leitores: Arc<Mutex<Vec<Arc<Leitor>>>> = Default::default();
+        let pico = Arc::new(F32::default());
+        let (ls, pk) = (leitores.clone(), pico.clone());
+        let (_fio, ()) = Fio::novo("placa", move |_| {
+            let pino = Pino::abrir(&caminho)?;
+            let relogio = Sinal(unsafe { CreateWaitableTimerExW(None, None, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS.0)? });
+            pino.tocar()?;
+            let (mut soma, mut tmp, mut escrito) = (vec![0f32; FRENTE * 2], vec![0f32; FRENTE * 2], (pino.lugar()? + FRENTE / 2) % pino.quadros);
+            let mut volta = move || -> Result<()> {
+                let lugar = pino.lugar()?;
+                let mut falta = (escrito + pino.quadros - lugar) % pino.quadros;
+                if falta > FRENTE + 4 * MS { escrito = (lugar + 4 * MS) % pino.quadros; falta = 4 * MS }        // late: the card went past
+                let q = FRENTE.saturating_sub(falta);
+                if q < 2 * MS { return Ok(()) }
+                let (soma, tmp) = (&mut soma[..q * 2], &mut tmp[..q * 2]);
+                soma.fill(0.);
+                for l in &tranca(&ls).clone() { l.somar(soma, tmp) }
+                sanear(soma);
+                pk.pico(soma.iter().fold(0., |a, v| a.max(v.abs())));
+                pino.escrever(escrito, soma);
+                escrito = (escrito + q) % pino.quadros;
+                pino.escrever(escrito, &[0.; FRENTE * 2]);
+                Ok(())
+            };
+            Ok(((), move |vivo: &AtomicBool, _: &Sinal| while vivo.load(Relaxed) {
+                if let Err(e) = volta() { return perder(e) }
+                unsafe { if SetWaitableTimer(relogio.0, &-40_000, 0, None, None, false).is_err() { std::thread::sleep(std::time::Duration::from_millis(2)); continue } }      // 4 ms
+                relogio.esperar(50);
+            }))
+        })?;
+        Ok(Self { nome: p.nome.clone(), id: p.id.clone(), canais: 2, leitores, antes: Default::default(), pico, _fio })
+    }
+    /// Reader that goes through the effects of this output.
+    pub fn antes(&self, alvo_ms: usize) -> Arc<Leitor> { let l = Leitor::novo(alvo_ms); tranca(&self.antes).push(l.clone()); l }
     pub fn leitor(&self, alvo_ms: usize) -> Arc<Leitor> { let l = Leitor::novo(alvo_ms); tranca(&self.leitores).push(l.clone()); l }
-    pub fn remover(&self, l: &Arc<Leitor>) { tranca(&self.leitores).retain(|x| !Arc::ptr_eq(x, l)) }
+    pub fn remover(&self, l: &Arc<Leitor>) { for v in [&self.leitores, &self.antes] { tranca(v).retain(|x| !Arc::ptr_eq(x, l)) } }
 }
 
 /// Both sides of "Gravar e comparar", filled by the audio thread until full.
@@ -216,14 +282,18 @@ impl Entrada {
             let r: IAudioCaptureClient = unsafe { c.GetService()? };
             unsafe { c.Start()? }
             let (mut lr, zeros, mut quietos) = ([0f32; BLOCO * 2], vec![0f32; BLOCO * canais], 0usize);
+            let (mut volume, mut oito) = (Desfaz::novo(if loopback { tela::GANHO.ler() } else { 1. }), Vec::new());
             let mut bloco = move |x: &[f32]| {
                 let q = x.len() / canais;
                 let lr = &mut lr[..q * 2];
-                if canais != 8 || efeito.is_none() { descer(x, canais, lr) }
+                let sete = canais == 8 && efeito.is_some();
+                if sete { oito.clear(); oito.extend_from_slice(x); sanear(&mut oito) } else { descer(x, canais, lr); sanear(lr) }
+                // a monitor in place of a cable: its volume is undone (the sound on its way still carries the old one)
+                if loopback { let k = tela::GANHO.ler(); if sete { volume.passar(&mut oito, 8, k, agora()) } else { volume.passar(lr, 2, k, agora()) } }
                 if let Some(g) = &mut *tranca(&es.gravar) { let n = g.tam.saturating_sub(g.cru.len()).min(lr.len()); g.cru.extend_from_slice(&lr[..n]) }
-                // 6 s under -80 dB (longer than any tail): the effects rest until the first sound
-                if x.iter().any(|v| v.abs() > 1e-4) { quietos = 0 } else { quietos += q }
-                if quietos > 6 * TAXA { lr.fill(0.) } else if let Some(f) = &mut efeito { f((canais == 8).then_some(x), lr) }
+                // 6 s under -120 dB (longer than any tail): the effects rest until the first sound; a program at 1 % is still heard
+                if (if sete { &oito[..] } else { &*lr }).iter().any(|v| v.abs() > 1e-6) { quietos = 0 } else { quietos += q }
+                if quietos > 6 * TAXA { lr.fill(0.) } else if let Some(f) = &mut efeito { f(sete.then_some(&oito[..]), lr) }
                 es.pico.pico(lr.iter().fold(0., |a, v| a.max(v.abs())));
                 if let Some(g) = &mut *tranca(&es.gravar) { let n = g.tam.saturating_sub(g.fx.len()).min(lr.len()); g.fx.extend_from_slice(&lr[..n]) }
                 for l in tranca(&es.leitores).iter() { l.empurrar(lr) }
@@ -272,6 +342,27 @@ mod testes {
         assert_eq!(l.faltas.load(Relaxed), 0);
         let f = tranca(&l.i); assert!(f.n < 60 * MS && (f.r - 1.002).abs() < 3e-4, "fila {} r {}", f.n, f.r);
         let salto = saiu[4800..].windows(2).map(|w| (w[1] - w[0]).abs()).fold(0., f32::max); assert!(salto < 0.026, "{salto}");
+    }
+    /// Late, early and huge deliveries, gaps, and volume jumps: never a corner in the wave, never a crash.
+    #[test] fn entrega_torta_nao_estala() {
+        let l = Leitor::novo(30);
+        let (mut r, mut fase, mut saiu, mut deve) = (4321u32, 0f64, Vec::new(), 0usize);
+        let mut sorte = |n: usize| { r ^= r << 13; r ^= r >> 17; r ^= r << 5; r as usize % n };
+        for i in 0..20000 {
+            deve += 480;
+            let n = match sorte(200) { 0..=30 => 0, 31..=60 => deve.min(200), 61 => { deve = 0; 0 } _ => deve };
+            deve -= n;
+            let b: Vec<f32> = (0..n).flat_map(|_| { fase += 0.02; let v = (fase.sin() * 0.5) as f32; [v, v] }).collect();
+            l.empurrar(&b);
+            if i % 97 == 0 { l.volume.por(sorte(101) as f32 / 100.) }
+            if i % 211 == 0 { l.mudo.store(sorte(2) == 0, Relaxed) }
+            let (mut o, mut t) = (vec![0f32; 960], vec![0f32; 960]);
+            l.somar(&mut o, &mut t);
+            saiu.extend(o.iter().step_by(2).copied());
+        }
+        let salto = saiu.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0., f32::max);
+        println!("faltas {}, maior salto {salto}", l.faltas.load(Relaxed));
+        assert!(saiu.iter().all(|v| v.is_finite() && v.abs() < 0.6) && l.faltas.load(Relaxed) > 0 && salto < 0.03, "{salto}");
     }
     #[test] fn falta_de_som_nao_estala() {
         let l = Leitor::novo(20);

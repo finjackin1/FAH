@@ -39,6 +39,9 @@ impl Limpeza {
         let r = self.s.run(ort::inputs![TensorRef::from_array_view(([1usize, 1, 481, 2], &*spec))?, TensorRef::from_array_view(([self.estado.len()], &*self.estado))?])?;
         spec.copy_from_slice(r[0].try_extract_tensor::<f32>()?.1);
         self.estado.copy_from_slice(r[1].try_extract_tensor::<f32>()?.1);
+        drop(r);
+        // its memory feeds the next call: one broken number would silence the mic for good
+        if spec.iter().chain(&self.estado).any(|v| !v.is_finite()) { spec.fill(0.); self.zerar(); return Err(Error::new("resultado inválido")) }
         Ok(())
     }
 }
@@ -51,7 +54,10 @@ impl Vad {
         let r = self.s.run(ort::inputs!["input" => TensorRef::from_array_view(([1usize, x.len()], x))?, "state" => TensorRef::from_array_view(([2usize, 1, 128], &self.estado[..]))?,
             "sr" => ort::value::Tensor::from_array(((), vec![16000i64]))?])?;
         self.estado.copy_from_slice(r["stateN"].try_extract_tensor::<f32>()?.1);
-        Ok(r["output"].try_extract_tensor::<f32>()?.1[0])
+        let p = r["output"].try_extract_tensor::<f32>()?.1[0];
+        drop(r);
+        if !p.is_finite() || self.estado.iter().any(|v| !v.is_finite()) { self.zerar(); return Err(Error::new("resultado inválido")) }
+        Ok(p)
     }
 }
 

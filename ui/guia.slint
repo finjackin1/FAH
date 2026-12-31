@@ -1,0 +1,53 @@
+// Tour of the first start: the real screens behind, one part lit at a time. Texts and rules in src/guia.rs.
+import { Tema } from "tema.slint";
+import { Ico, Rot } from "componentes.slint";
+
+export global Gui {
+    in property <bool> aberto; in property <bool> saindo;
+    in property <int> passo; in property <int> total: 7;
+    in property <image> icone; in property <string> titulo; in property <string> texto; in property <color> cor: Tema.som;
+    callback vai(int); callback fecha();
+}
+component Bt inherits Rectangle { in property <string> nome; in property <bool> forte; callback clicado();
+    width: t.preferred-width + 32px; height: 36px; border-radius: 10px; background: root.forte ? (ta.has-hover ? #ffb340 : Tema.som) : ta.has-hover ? Tema.controle-forte : Tema.controle; animate background { duration: 150ms; }
+    t := Rot { text: root.nome; font-weight: 600; color: root.forte ? black : Tema.fg; }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicado(); } } }
+
+export component TelaGuia inherits Rectangle {
+    property <float> op: 0; init => { self.op = 1; } opacity: Gui.saindo ? 0 : root.op; animate op, opacity { duration: 300ms; easing: Tema.curva; }
+    property <bool> meio: Gui.passo == 0;
+    property <bool> alto: Gui.passo == Gui.total - 1;                   // the buttons of the window, on top
+    property <int> aba: Gui.passo <= 2 ? 0 : Gui.passo - 2;
+    // the lit part
+    property <length> hx: root.alto ? root.width - 110px : (root.width - 472px) / 2 + root.aba * 120px; property <length> hy: root.alto ? 2px : root.height - 70px;
+    property <length> hw: root.alto ? 108px : 112px; property <length> hh: root.alto ? 36px : 68px;
+    animate hx, hy, hw, hh { duration: 350ms; easing: Tema.curva; }
+    property <color> sombra: root.meio ? #000000d0 : #00000074; animate sombra { duration: 350ms; }
+    Rectangle { x: 0; y: 0; height: root.hy; background: root.sombra; }
+    Rectangle { x: 0; y: root.hy + root.hh; height: root.height - self.y; background: root.sombra; }
+    Rectangle { x: 0; y: root.hy; width: root.hx; height: root.hh; background: root.sombra; }
+    Rectangle { x: root.hx + root.hw; y: root.hy; width: root.width - self.x; height: root.hh; background: root.sombra; }
+    if root.meio: Rectangle { x: root.hx; y: root.hy; width: root.hw; height: root.hh; background: root.sombra; }
+    if !root.meio: Rectangle { x: root.hx - 2px; y: root.hy - 2px; width: root.hw + 4px; height: root.hh + 4px; border-radius: 10px; border-width: 2px; border-color: Gui.cor; }
+    TouchArea { scroll-event(e) => { accept } }                          // the screens behind only show
+    if !root.meio: TouchArea { x: root.hx; y: root.hy; width: root.hw; height: root.hh; mouse-cursor: pointer; clicked => { Gui.vai(Gui.passo + 1); } }
+
+    cartao := Rectangle { width: 480px; height: root.meio ? 292px : 212px;
+        x: root.alto ? root.width - self.width - 16px : root.meio ? (root.width - self.width) / 2 : clamp(root.hx + root.hw / 2 - self.width / 2, 16px, root.width - self.width - 16px);
+        y: root.alto ? 56px : root.meio ? (root.height - self.height) / 2 : root.height - 72px - self.height - 18px;
+        animate x, y, height { duration: 350ms; easing: Tema.curva; }
+        border-radius: 20px; background: Tema.bg2; border-width: 1px; border-color: #ffffff24; drop-shadow-blur: 40px; drop-shadow-offset-y: 14px; drop-shadow-color: #0000008c;
+        TouchArea { }
+        if root.meio: Image { x: (parent.width - 64px) / 2; y: 28px; width: 64px; height: 64px; source: @image-url("icones/fah.png"); image-fit: contain; }
+        if root.meio: Rot { x: 24px; y: 104px; width: parent.width - 48px; height: 34px; horizontal-alignment: center; text: Gui.titulo; font-family: Tema.fonte-d; font-size: 26px; font-weight: 700; letter-spacing: -0.3px; }
+        if root.meio: Rot { x: 40px; y: 146px; width: parent.width - 80px; height: 60px; horizontal-alignment: center; vertical-alignment: top; wrap: word-wrap; text: Gui.texto; font-size: 15px; color: Tema.fg2; }
+        if !root.meio: Ico { x: 24px; y: 22px; tam: 28px; source: Gui.icone; cor: Gui.cor; }
+        if !root.meio: Rot { x: 64px; y: 20px; height: 32px; text: Gui.titulo; font-family: Tema.fonte-d; font-size: 22px; font-weight: 700; letter-spacing: -0.3px; }
+        if !root.meio: Rot { x: 24px; y: 64px; width: parent.width - 48px; height: 84px; vertical-alignment: top; wrap: word-wrap; text: Gui.texto; font-size: 15px; color: Tema.fg2; }
+        Bt { x: 20px; y: parent.height - 54px; nome: root.alto ? "Voltar" : root.meio ? "Agora não" : "Pular"; clicado => { if (root.alto) { Gui.vai(Gui.passo - 1); } else { Gui.fecha(); } } }
+        HorizontalLayout { x: (parent.width - self.width) / 2; y: parent.height - 54px; height: 36px; width: Gui.total * 16px;
+            for i in Gui.total: Rectangle { width: 16px; Rectangle { width: Gui.passo == i ? 10px : 6px; height: self.width; border-radius: self.width / 2; background: Gui.passo == i ? Gui.cor : Tema.fg3; animate width { duration: 200ms; } }
+                TouchArea { mouse-cursor: pointer; clicked => { Gui.vai(i); } } } }
+        Bt { x: parent.width - self.width - 20px; y: parent.height - 54px; forte: true; nome: root.meio ? "Ver o passeio" : root.alto ? "Começar" : "Próximo"; clicado => { Gui.vai(Gui.passo + 1); } }
+    }
+}

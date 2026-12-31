@@ -1,5 +1,5 @@
 //! Ajustes screen: updates, start with Windows, hotkeys.
-use crate::{Aju, Atalho, Janela, app::app, atualiza::{self, Estado}, sistema};
+use crate::{Aju, Atalho, Janela, atualiza::{self, Estado}, sistema};
 use fah::base::{estado, hora, salvar, salvar_em, sim, texto};
 use serde_json::{Value, json};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel, winit_030::winit::{event::{ElementState, KeyEvent}, keyboard::{KeyCode, ModifiersState, PhysicalKey}}};
@@ -56,7 +56,8 @@ impl Ajustes {
         liga!(on_muda_rapido, |r| { troca("inicioRapido", false); aplicar_inicio() });
         liga!(on_procurar, |r| if let Estado::Pronta(_) = atualiza::situacao() { atualiza::instalar() } else { atualiza::procurar(false) });
         liga!(on_o_que_mudou, |r| sistema::abrir(atualiza::NOTAS));
-        liga!(on_cabo, |r| app(|a| a.cabo.abrir()));
+        liga!(on_muda_roda, |r| { troca("rodaBarra", true); crate::barra::ligar() });
+        t.on_guia(|| crate::app::app(|a| a.guia.abrir(a)));
         liga!(on_gravar, |r, q| { let mut n = r.n.borrow_mut(); (n.grava, n.msg) = (q, ""); n.parcial.clear(); if q == 1 { n.a.clear() } else { n.k.clear() } r.menu(false) });
         liga!(on_escolher, |r, i| { r.n.borrow_mut().acao = Some(i as usize); r.menu(false) });
         liga!(on_fora, |r| { r.parar(); r.menu(false) });
@@ -110,7 +111,7 @@ impl Ajustes {
     pub fn pintar(&self) {
         let Some(ui) = self.ui.upgrade() else { return };
         let (t, c, n) = (ui.global::<Aju>(), estado("cfg"), self.n.borrow());
-        t.set_automatico(sim(&c["autoAtualizar"], true)); t.set_inicio(sim(&c["inicio"], false)); t.set_rapido(sim(&c["inicioRapido"], false));
+        t.set_automatico(sim(&c["autoAtualizar"], true)); t.set_inicio(sim(&c["inicio"], false)); t.set_rapido(sim(&c["inicioRapido"], false)); t.set_roda(sim(&c["rodaBarra"], true));
         t.set_grava(n.grava); t.set_t1(capas(if n.grava == 1 { &n.parcial } else { &n.a })); t.set_t2(n.k.as_str().into()); t.set_msg(n.msg.into());
         t.set_acao(n.acao.map_or(-1, |a| a as i32)); t.set_pronto(n.pronta()); t.set_falta(n.acao.is_some() && !n.k.is_empty() && n.a.is_empty() && !n.segurar());
         let falha = sistema::falhas();

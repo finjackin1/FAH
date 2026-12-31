@@ -1,6 +1,6 @@
 //! "Cancelar ruído": DPDFNet-2 cleans, Silero opens and closes the voice gate, the cough detector cuts, and laughs pass.
 use super::{modelos, ouvido::{FATOR, Ouvido}, tosse::Tosse};
-use crate::util::db_f;
+use crate::util::{db_f, rampa};
 use realfft::{ComplexToReal, RealFftPlanner, RealToComplex, num_complex::Complex32};
 use std::{collections::VecDeque, sync::{Arc, atomic::Ordering::Relaxed}, thread::JoinHandle};
 
@@ -11,7 +11,7 @@ const ATRASO: usize = 2400 + Q - 1;
 const TOSSE: usize = 4800;
 pub const ATRASO_TOTAL: usize = ATRASO + TOSSE;
 /// Frames (10 ms) the model goes on after the last sign of speech, and how many it goes back when speech returns
-const FALA: usize = 20;
+const FALA: usize = 100;
 const VOLTA: usize = 5;
 const ANEL: usize = 1 << 14;
 
@@ -50,11 +50,11 @@ pub struct Ruido {
     p: Option<Pronto>, carga: Option<JoinHandle<Result<Pronto, ort::Error>>>, pub erro: Option<String>,
     stft: Stft, spec: Vec<f32>, quadro: Vec<f32>, limpo: VecDeque<f32>,
     seco: Vec<f32>, linha: Vec<f32>, pos: usize,
-    pub rodando: bool, mix: f32, resta: usize, falando: bool, porta: f32, corte: f32, riso: f32,
+    pub rodando: bool, /** 0 = the voice as it came, 1 = the cleaned one (later in time): blended when it goes on or off */ dentro: f32, /** samples until the cleaned one has sound */ enche: usize, mix: f32, resta: usize, falando: bool, porta: f32, corte: f32, riso: f32,
     /// after a rest the untouched voice goes on until the model has filled up again
     espera: usize, dormia: bool, parado: u32,
     /// frames the model still runs; the last ones it did not see, so it starts before the first word
-    fala: usize, fila: VecDeque<Vec<f32>>,
+    fala: usize, fila: VecDeque<Vec<f32>>, /** level of the background, dB: sound over it wakes the model before the ear is sure */ chao: f32,
     #[cfg(test)] pub sempre: bool, #[cfg(test)] pub quadros: [u32; 2],
 }
 
@@ -63,12 +63,14 @@ fn rumo(de: f32, para: f32, sobe: f32, desce: f32) -> f32 { if para > de { para.
 impl Ruido {
     pub fn novo() -> Self {
         Self { p: None, carga: None, erro: None, stft: Stft::nova(), spec: vec![0.; 962], quadro: Vec::with_capacity(Q), limpo: VecDeque::with_capacity(4 * Q),
-            seco: vec![0.; ANEL], linha: vec![0.; ANEL], pos: 0, rodando: false, mix: 0., resta: 0, falando: false, porta: 1., corte: 1., riso: 0., espera: 0, dormia: false, parado: 0, fala: 0, fila: VecDeque::new(),
+            seco: vec![0.; ANEL], linha: vec![0.; ANEL], pos: 0, rodando: false, dentro: 0., enche: 0, mix: 0., resta: 0, falando: false, porta: 1., corte: 1., riso: 0., espera: 0, dormia: false, parado: 0, fala: 0, fila: VecDeque::new(), chao: -60.,
             #[cfg(test)] sempre: false, #[cfg(test)] quadros: [0; 2] }
     }
     /// Models loaded now, without the cough thread (its timing would change from run to run).
     #[cfg(test)]
     pub fn carregar_ja(&mut self) { let p = carregar().expect("modelos"); p.tosse.c.parar(); self.p = Some(p) }
+    /// Starts over at the next block, as if just turned on.
+    pub fn zerar(&mut self) { self.rodando = false; self.dentro = 0.; self.seco.fill(0.) }
     /// Chance of speech now; -1 = no ear.
     pub fn prob(&self, ligado: bool) -> f32 { self.p.as_ref().filter(|_| ligado).map_or(-1., |p| p.ouvido.prob()) }
     pub fn contas(&self) -> (u32, u32) { self.p.as_ref().map_or((0, 0), |p| (p.tosse.c.tosses.load(Relaxed), p.tosse.c.risos.load(Relaxed))) }
@@ -86,7 +88,7 @@ impl Ruido {
         if ligado && !self.rodando {
             p.limpeza.zerar(); p.ouvido.zerar(); self.stft.zerar(); self.limpo.clear(); self.quadro.clear(); self.linha.fill(0.);
             (self.rodando, self.mix, self.resta, self.falando, self.porta, self.corte, self.riso) = (true, 0., 0, false, 1., 1., 0.);
-            self.fala = FALA; self.fila.clear();
+            self.fala = FALA; self.fila.clear(); self.seco.fill(0.); (self.dentro, self.enche) = (0., ATRASO_TOTAL);
         }
         if self.dormia && !dorme { p.limpeza.zerar(); self.espera = ATRASO + 2 * Q; self.fala = FALA }
         self.dormia = dorme;
@@ -104,10 +106,14 @@ impl Ruido {
                 self.stft.analisar(&self.quadro, &mut self.spec);
                 // resting: one frame every 5 s keeps the model in memory, ready to wake up without a hitch
                 if dorme { self.parado += 1; if self.parado >= 500 { self.parado = 0; let _ = p.limpeza.rodar(&mut self.spec); } }
+                let db = 10. * (self.quadro.iter().map(|v| v * v).sum::<f32>() / Q as f32 + 1e-9).log10();
+                self.chao = if db < self.chao { self.chao + (db - self.chao) * 0.3 } else { (self.chao + 0.05).min(-20.) };       // down fast, up 5 dB/s
+                let acorda = db > self.chao + 8.;
                 // nobody is speaking and the gate is shut: nothing would be heard, the model waits too
-                let calado = !dorme && self.fala == 0 && self.resta == 0 && self.porta < fechada * 1.01 && riso.1 <= p.ouvido.s.som.escritos() as i64 - atraso16;
+                let calado = !dorme && self.fala == 0 && !acorda && self.resta == 0 && self.porta < fechada * 1.01 && riso.1 <= p.ouvido.s.som.escritos() as i64 - atraso16;
                 #[cfg(test)] let calado = calado && !self.sempre;
                 self.fala = self.fala.saturating_sub(1);
+                if acorda { self.fala = self.fala.max(FALA / 2) }
                 if calado {
                     self.fila.push_back(self.spec.clone()); if self.fila.len() > VOLTA { self.fila.pop_front(); }
                     self.limpo.extend([0.; Q]);
@@ -140,10 +146,13 @@ impl Ruido {
             let mut y = self.limpo.pop_front().unwrap_or(0.);
             y += (seco - y) * 0.0631;
             self.linha[self.pos] = (seco + (y - seco) * self.mix * (1. - self.riso)) * self.porta;
-            *v = self.linha[atras(TOSSE)] * self.corte;
+            let y = self.linha[atras(TOSSE)] * self.corte;
+            self.enche = self.enche.saturating_sub(1);
+            let d = rampa(&mut self.dentro, (ligado || self.mix > 0.) && self.enche == 0, 480.);
+            *v = if d >= 1. { y } else { x + (y - x) * d };
             self.pos = (self.pos + 1) & (ANEL - 1);
         }
         p.ouvido.aberto(self.porta > 0.5);
-        if !ligado && self.mix <= 0. { self.rodando = false }
+        if !ligado && self.mix <= 0. && self.dentro <= 0. { self.rodando = false }
     }
 }
