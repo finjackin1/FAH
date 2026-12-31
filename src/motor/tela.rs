@@ -76,7 +76,7 @@ fn ordenar(v: &[Ponta], atual: &str, ocupados: &[String], usados: &[String], not
     l.into_iter().map(|x| x.1.clone()).collect()
 }
 /// Changes when devices come or go: time to look again.
-fn retrato(atual: &str) -> String { listar(true, LIGADO | DESLIGADO).unwrap_or_default().iter().fold(atual.to_string(), |s, p| s + "|" + &p.id + if p.estado == LIGADO { "+" } else { "-" }) }
+pub fn retrato(atual: &str) -> String { listar(true, LIGADO | DESLIGADO).unwrap_or_default().iter().fold(atual.to_string(), |s, p| s + "|" + &p.id + if p.estado == LIGADO { "+" } else { "-" }) }
 
 fn config(id: &str) -> Result<SpatialAudioDeviceConfiguration> { com(); SpatialAudioDeviceConfiguration::GetForDeviceId(&HSTRING::from(format!(r"\\?\SWD#MMDEVAPI#{id}#{{e6327cad-dcec-4949-ae8a-991e976a79d2}}"))) }
 fn espacial(id: &str, formato: &HSTRING) -> Result<()> {
@@ -166,6 +166,19 @@ fn preparar(id: &str, real: &str, provado: Option<bool>) -> Result<bool> {
     }
     Err(Error::new(E_FAIL, "o Windows Sonic não ligou"))
 }
+/// Only muted, to shelter programs while a recorder is open. How it was goes to disk first.
+pub fn calar(id: &str) -> Result<()> {
+    let v = volume(id)?;
+    let mut m = guardados();
+    unsafe {
+        if !m.contains_key(id) { m.insert(id.into(), json!({})); }
+        if m[id]["vol"].is_null() { m[id]["vol"] = json!(v.GetMasterVolumeLevelScalar()?); m[id]["mudo"] = json!(v.GetMute()?.as_bool()); }
+        guardar(m);
+        v.SetMute(true, &MEU)?;
+        std::thread::sleep(Duration::from_millis(80));
+        if v.GetMute()?.as_bool() { Ok(()) } else { Err(Error::new(E_FAIL, "não fica muda")) }
+    }
+}
 /// The real output with Windows Sonic (or Dolby...) on takes 7.1, but FAH only hears the two front channels of it: the spatial sound of
 /// the output rests while there is no cable, FAH has its own.
 pub fn limpar(id: &str) {
@@ -197,9 +210,9 @@ pub fn restaurar() {
     let (n, limpa, reserva) = (m.len(), LIMPA.lock().unwrap().clone(), reserva());
     m.retain(|id, e| {
         // changes to a device that is away do not stick
-        if ativa(id) || limpa.as_ref() == Some(id) || reserva.as_ref() == Some(id) || !l.iter().any(|p| p.id == *id) { return true }
+        if ativa(id) || super::abrigo::ativo(id) || limpa.as_ref() == Some(id) || reserva.as_ref() == Some(id) || !l.iter().any(|p| p.id == *id) { return true }
         let r = (|| unsafe {
-            espacial(id, &HSTRING::from(e["espacial"].as_str().unwrap_or("{00000000-0000-0000-0000-000000000000}")))?;
+            if let Some(f) = e["espacial"].as_str() { espacial(id, &HSTRING::from(f))? }
             if e["vol"].is_null() { return Ok(()) }
             if let Some(r) = e["real"].as_str().filter(|r| l.iter().any(|p| p.id == *r)) { for p in 0..3 { if padrao_papel(true, p).as_ref() == Some(id) { definir_papel(r, true, p)? } } }
             let v = volume(id)?;
@@ -362,7 +375,7 @@ impl Motor {
         let Some(pid) = cheia() else { g.cheia = (0, 0); return };
         g.cheia = if g.cheia.0 == pid { (pid, g.cheia.1 + 1) } else { (pid, 1) };
         if g.cheia.1 == 10 && let Some((x, exe, None)) = g.vistos.get(&pid) && !NAO_JOGO.iter().any(|n| n.eq_ignore_ascii_case(x)) && !super::chamadas::e_chamada(x)
-            && direto::sessoes_de(&saida).iter().any(|s| s.pid == pid && s.ativa()) && let Some((p, _)) = exe.rsplit_once('\\') { 
+            && direto::sessoes_de(&saida).iter().chain(&super::abrigo::id().map(|a| direto::sessoes_de(&a)).unwrap_or_default()).any(|s| s.pid == pid && s.ativa()) && let Some((p, _)) = exe.rsplit_once('\\') { 
             let r = format!("{p}\\");
             log(format!("7.1 sem cabo: {x} parece jogo"));
             anotar(&r, "tentar");
@@ -370,7 +383,7 @@ impl Motor {
         }
     }
     /// Outputs that can stay muted for a game, best first.
-    fn livres(&self, atual: &str) -> Vec<Ponta> {
+    pub fn livres(&self, atual: &str) -> Vec<Ponta> {
         let g = &self.jogos;
         let mut ocupados: Vec<String> = MESA.fixos.lock().unwrap().iter().filter(|f| f.lado == "som").map(|f| f.aparelho.clone()).collect();
         ocupados.extend(copias::desvios(0));
@@ -421,6 +434,7 @@ impl Motor {
         if so.is_none() { self.desligar_lado(&r) }
     }
     fn entrar_na_tela(&mut self, r: String, saida: &str) {
+        self.largar_abrigo();                                 // there every program already plays whole
         let g = &self.jogos;
         let tarde = direto::sessoes_de(saida).iter().any(|s| g.vistos.get(&s.pid).is_some_and(|v| v.2.as_ref() == Some(&r)));
         let Some((m, s)) = self.arrumar(saida) else { log("7.1 sem cabo: nenhuma saída sem uso serve agora"); self.jogos.sem = Some(retrato(saida)); return };

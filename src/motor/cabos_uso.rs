@@ -37,14 +37,14 @@ impl Motor {
     }
     /// Cable check of the sound side.
     pub fn conferir_cabo(&mut self) -> Achado {
-        let a = if direto::escolhido() && !tela::em_uso() { Achado::default() } else { self.ligar_par(cabos::detectar(), cabos::detectar) };
+        let a = self.ligar_par(cabos::detectar(), cabos::detectar);
         if tela::em_uso() && a.estado != Estado::Servico && !a.cabo.as_ref().is_some_and(Cabo::tela) { tela::soltar() }          // the monitor is gone
         // no cable, or one Windows does not let FAH turn on: the sound goes without it
         if a.estado != Estado::Servico { direto::SOZINHO.store(!simulando() && a.estado != Estado::Achou, Relaxed) }
         if direto::sem_cabo() {
             let a = Achado { estado: Estado::Achou, marca: Some(direto::MARCA), ..Default::default() };
             self.cabo = None;
-            mudar(|s| { s.sem71 = Some("Sem cabo, o som é estéreo e o Som 3D parte dele. O 7.1 liga sozinho em jogos que mandam 7.1, se o PC tiver outra saída de som sem uso.".into()); s.cabo = Some(a.clone()) });
+            mudar(|s| { s.sem71 = Some("O som é estéreo e o Som 3D parte dele. O 7.1 liga sozinho em jogos que mandam 7.1, se o PC tiver outra saída de som sem uso.".into()); s.cabo = Some(a.clone()) });
             return a
         }
         let nome = |c: &Option<Cabo>| c.as_ref().map(|c| c.tocar.nome.clone());

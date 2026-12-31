@@ -8,6 +8,7 @@ mod barra;
 mod cabo;
 mod desfazer;
 mod eq;
+mod guia;
 mod icones;
 mod inicio;
 mod janela;
@@ -61,6 +62,7 @@ fn eventos(ui: &Janela) {
     let (u, mods) = (ui.as_weak(), Cell::new(ModifiersState::empty()));
     ui.window().on_winit_window_event(move |w, ev| {
         let mut r = EventResult::Propagate;
+        if matches!(ev, Evento::Moved(_) | Evento::Resized(_) | Evento::Focused(_) | Evento::RedrawRequested) && let Some(ui) = u.upgrade() { janela::vigiar(&ui) }
         if matches!(ev, Evento::RedrawRequested) { provas::redesenho() }
         match ev {
             // zoom first, then Slint lays out the new size with it
@@ -71,7 +73,7 @@ fn eventos(ui: &Janela) {
             Evento::KeyboardInput { event: e, .. } => app(|a| {
                 if a.ajustes.gravando() { a.ajustes.tecla(e, mods.get()); r = EventResult::PreventDefault }
                 else if a.predefs.gravando() { a.predefs.gravar_tecla(e, mods.get()); r = EventResult::PreventDefault }
-                else if e.physical_key == PhysicalKey::Code(KeyCode::KeyC) && a.tela() == "inicio" && mods.get().is_empty() { if e.state == ElementState::Released { a.inicio.soltar() } else if !e.repeat && !a.cabo.aberto() { a.inicio.segurar(); } }
+                else if e.physical_key == PhysicalKey::Code(KeyCode::KeyC) && a.tela() == "inicio" && mods.get().is_empty() { if e.state == ElementState::Released { a.inicio.soltar() } else if !e.repeat && !a.cabo.aberto() && !a.guia.aberto() { a.inicio.segurar(); } }
                 if e.state == ElementState::Pressed { a.desfazer.mexeu(None) }
             }),
             Evento::MouseInput { state, button: MouseButton::Left | MouseButton::Right, .. } => app(|a| a.desfazer.mexeu(Some(*state == ElementState::Pressed))),
@@ -116,8 +118,8 @@ fn main() -> Result<(), slint::PlatformError> {
     eventos(&ui);
 
     let tam = texto("tam").unwrap_or("max".into());
-    if prova { let l = depois("--largura").and_then(|v| v.parse::<u32>().ok()).unwrap_or(1280); ui.window().set_size(slint::PhysicalSize::new(l, l * 9 / 16)) } else { janela::por_tamanho(&ui, &tam) }
-    if !(bandeja && sim(&estado("cfg")["minimizado"], true)) { ui.show()?; ritmo(true); App::aquecer() } else { ritmo(false) }
+    if prova && std::env::var_os("FAH_PONTO").is_none() { let l = depois("--largura").and_then(|v| v.parse::<u32>().ok()).unwrap_or(1280); ui.window().set_size(slint::PhysicalSize::new(l, l * 9 / 16)) } else { janela::por_tamanho(&ui, &tam) }
+    if !(bandeja && sim(&estado("cfg")["minimizado"], true)) { ui.show()?; ritmo(true); App::aquecer(); if !prova { app(|a| a.guia.primeira(a)) } } else { ritmo(false) }
     janela::enxugar_em(5);
     let _provas = depois("--fotos").map(|p| provas::fotografa(&ui, p)).or_else(|| tem("--testar").then(|| provas::testa(&ui))).or_else(|| depois("--entrar").map(|t| provas::entra(&ui, &t, nasceu)));
     let _filme = depois("--filme").map(|p| provas::filma(&ui, p));

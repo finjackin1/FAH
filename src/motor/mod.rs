@@ -1,4 +1,5 @@
 //! Everything that moves sound: devices, cables, paths, mixer. One thread ("motor") owns the paths: screens and Windows events send it work.
+mod abrigo;
 pub mod ajustes;
 #[allow(non_snake_case)]
 pub mod aparelhos;
@@ -10,6 +11,7 @@ pub mod copias;
 pub mod direto;
 pub mod fluxo;
 pub mod mesa;
+mod nomes;
 pub mod placa;
 pub mod programa;
 pub mod surround;
@@ -76,7 +78,7 @@ pub fn encerrar(motivo: &str) {
     let (tx, rx) = mpsc::channel();
     fazer(move |m| { m.devolver_padroes(); let _ = tx.send(()); m.fechar_tudo(); let _ = tx.send(()); });
     // a stuck audio call must not keep Windows on the cable
-    if rx.recv_timeout(Duration::from_millis(2500)).is_err() { log("motor ocupado: devolvendo daqui"); aparelhos::com(); aparelhos::GUARDA_SOM.devolver(); aparelhos::GUARDA_MIC.devolver(); direto::soltar_tudo(); tela::soltar_tudo(); }
+    if rx.recv_timeout(Duration::from_millis(2500)).is_err() { log("motor ocupado: devolvendo daqui"); aparelhos::com(); aparelhos::GUARDA_SOM.devolver(); aparelhos::GUARDA_MIC.devolver(); abrigo::recolher(); direto::soltar_tudo(); tela::soltar_tudo(); }
     let _ = rx.recv_timeout(Duration::from_secs(7));
     mesa::MESA.soltar_pisos();
     log("saída: pronto");
@@ -95,6 +97,8 @@ pub struct Motor {
     novo_padrao: [Option<String>; 2], tratar_em: [Option<Instant>; 2], guardiao: bool,
     /// Games in 7.1 through a muted monitor, when there is no cable
     jogos: tela::Jogos,
+    /// Muted output where the programs play while a recorder is open
+    abrigo: Option<abrigo::Abrigo>, cuidado: abrigo::Cuidado,
     copias: copias::Copias, chamadas: chamadas::Chamadas, ouvir: Option<voz::Ouvindo>, ouvir_sai: Option<voz::Ouvindo>,
     /// Extra output for listening while the main sound is off
     saida_ouvir: Option<fluxo::Saida>, uso_mic: Option<Arc<()>>, faltas: u64, _avisos: Option<vigia::Registro>,
@@ -105,11 +109,13 @@ impl Motor {
         Self { cabo: None, cabo_mic: None, direto: None, saida: None, entrada: None, saida_mic: None, entrada_mic: None, cadeia_som: Arc::new(Mutex::new(som::Cadeia::nova(SOM.clone()))), cadeia_mic: Arc::new(Mutex::new(mic::Cadeia::nova(MIC.clone()))),
             vez: 0, vez_som: 0, vez_mic: 0, som_espera: false, mic_espera: false, cabo_caiu: false, mic_caiu: false, perda_som: None, perda_mic: None, escolhida_falhou: None,
             ligados: Default::default(), recusados: Default::default(), parados: Default::default(), vigia_ate: Instant::now() + Duration::from_secs(30), novo_padrao: [None, None], tratar_em: [None, None], guardiao: false,
-            jogos: Default::default(), copias: Default::default(), chamadas: Default::default(), ouvir: None, ouvir_sai: None, saida_ouvir: None, uso_mic: None, faltas: 0, _avisos: None }
+            jogos: Default::default(), abrigo: None, cuidado: Default::default(), copias: Default::default(), chamadas: Default::default(), ouvir: None, ouvir_sai: None, saida_ouvir: None, uso_mic: None, faltas: 0, _avisos: None }
     }
     fn abrir_tudo(&mut self) {
+        self.conferir_nomes();                                                   // renamed in Windows while FAH was closed
         self.adotar_ligados();
         chamadas::soltar_orfas();
+        abrigo::assumir();
         direto::soltar_tudo();
         if tela::pendente() { aparelhos::GUARDA_SOM.devolver(); tela::restaurar() }
         self.ligar(false);
@@ -139,7 +145,7 @@ impl Motor {
             self.volume_desvios();
             for l in 0..2 { if self.tratar_em[l].is_some_and(|t| t <= agora) { self.tratar_em[l] = None; self.tratar(l == 0) } }
             if copias <= agora { copias = agora + Duration::from_millis(1500); if self.ha_copias() { self.acertar_copias() } }
-            if chamadas <= agora { chamadas = agora + Duration::from_secs(2); if self.entrada.is_some() && !tela::em_uso() && let Some(id) = self.saida.as_ref().map(|s| s.id.clone()) { self.prender_chamadas(&id) } }
+            if chamadas <= agora { chamadas = agora + Duration::from_secs(2); if self.abrigo.is_none() && abrigo::pendente() { abrigo::recolher(); } if self.entrada.is_some() && !tela::em_uso() && let Some(id) = self.saida.as_ref().map(|s| s.id.clone()) { self.prender_chamadas(&id) } }
             if direto <= agora { direto = agora + Duration::from_secs(2); self.acertar_direto() }
             if jogos <= agora { self.vigiar_jogos(); jogos = Instant::now() + self.jogos.passo() }
             if saude <= agora { saude = agora + Duration::from_secs(15); self.saude() }
@@ -163,8 +169,10 @@ pub fn guardiao(pid: u32) {
     unsafe { if let Ok(h) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) { WaitForSingleObject(h, INFINITE); } }
     std::thread::sleep(Duration::from_millis(500));
     for g in [&aparelhos::GUARDA_SOM, &aparelhos::GUARDA_MIC] { if g.devolver() { log("guardião devolveu um padrão do Windows") } }
+    abrigo::recolher();
     if !aparelhos::GUARDA_SOM.pendente() { tela::restaurar() }                 // before they go off: a device that is off cannot be changed
     if !aparelhos::GUARDA_SOM.pendente() && !aparelhos::GUARDA_MIC.pendente() { cabos_uso::desligar_orfaos() }
     chamadas::soltar_orfas();
     direto::soltar_tudo();
+    abrigo::esperar_devolver(pid);
 }

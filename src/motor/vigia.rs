@@ -19,7 +19,8 @@ impl IMMNotificationClient_Impl for Aviso_Impl {
         fazer(move |m| { if papel == eMultimedia { m.novo_padrao[l] = Some(id) } m.tratar_em[l] = Some(Instant::now() + Duration::from_millis(400)) });
         Ok(())
     }
-    fn OnPropertyValueChanged(&self, _: &PCWSTR, _: &PROPERTYKEY) -> Result<()> { Ok(()) }
+    /// The name, changed in the Windows settings (also by FAH itself: then there is nothing left to do).
+    fn OnPropertyValueChanged(&self, _: &PCWSTR, k: &PROPERTYKEY) -> Result<()> { if *k == super::aparelhos::DESC && !encerrando() { fazer(|m| m.conferir_nomes()) } Ok(()) }
 }
 pub struct Registro { en: IMMDeviceEnumerator, c: IMMNotificationClient }
 impl Registro { pub fn novo() -> Result<Self> { let (en, c) = (enumerador()?, Aviso.into()); unsafe { en.RegisterEndpointNotificationCallback(&c)? } Ok(Self { en, c }) } }
@@ -55,7 +56,7 @@ impl Motor {
         self.recuperar_aparelhos();
         if tela::pendente() && !tela::em_uso() { tela::restaurar() }              // the monitor was away
         let mut mudou = false;
-        if !direto::escolhido() && !self.parados.contains_key("som") {
+        if !self.parados.contains_key("som") {
             let mut a = cabos::detectar();
             if a.cabo.is_none() && self.cabo.is_some() && a.estado != Estado::Servico { std::thread::sleep(Duration::from_secs(3)); a = cabos::detectar() }     // endpoints blink in driver updates
             let ids = |c: &Option<cabos::Cabo>| c.as_ref().map(|c| (c.tocar.id.clone(), c.captar.id.clone()));

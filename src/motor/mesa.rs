@@ -21,7 +21,7 @@ pub struct Fixo { #[serde(rename = "X")] pub x: String, #[serde(rename = "N")] p
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Programa { pub x: String, pub n: String, pub vol: i32, pub mudo: bool, pub aberto: bool, pub exe: String }
 #[derive(Clone, Debug, PartialEq, Default)]
-pub struct Disp { pub id: String, pub nome: String, pub formato: Option<Formato>, pub vol: i32, pub mudo: bool, pub padrao: bool, pub fixos: Vec<Programa> }
+pub struct Disp { pub id: String, pub nome: String, /** the part the user can change */ pub desc: String, pub formato: Option<Formato>, pub vol: i32, pub mudo: bool, pub padrao: bool, pub fixos: Vec<Programa> }
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Lado { pub disps: Vec<Disp>, pub soltos: Vec<Programa>, /** turned off in Windows: (id, name) */ pub desligados: Vec<(String, String)> }
 pub type Retrato = [Lado; 2];
@@ -269,7 +269,7 @@ impl Mesa {
                 let (vol, mudo) = unsafe { (pct(d.vol.GetMasterVolumeLevelScalar().unwrap_or(1.)), d.vol.GetMute().is_ok_and(|m| m.as_bool())) };
                 let formato = match self.fmts.get(&id) { Some((t, f)) if t.elapsed().as_secs() < 5 => *f, _ => { let f = formato_atual(&id); self.fmts.insert(id.clone(), (Instant::now(), f)); f } };
                 let meus = fixos.iter().filter(|f| f.lado == LADOS[l] && f.aparelho == nome).map(|f| { let v = self.volume_de(l, &f.x); Programa { x: f.x.clone(), n: f.n.clone(), vol: v.map_or(100, |v| v.0), mudo: v.is_some_and(|v| v.1), aberto: v.is_some(), exe: exe(self, &f.x) } }).collect();
-                r[l].disps.push(Disp { padrao: em_uso(&self.devs[i].p, &s), id, nome, formato, vol, mudo, fixos: meus });
+                r[l].disps.push(Disp { desc: self.devs[i].p.desc().into(), padrao: em_uso(&self.devs[i].p, &s), id, nome, formato, vol, mudo, fixos: meus });
             }
             let mut nomes: Vec<String> = self.progs[l].iter().filter(|(x, p)| p.visivel && !fixos.iter().any(|f| f.x == **x && f.lado == LADOS[l])).map(|(x, _)| x.clone()).collect();
             nomes.sort();
@@ -314,6 +314,16 @@ impl Mesa {
         Ok(())
     }
     pub fn formato_mudou(&mut self, id: &str) { self.fmts.remove(id); self.recusou.remove(id); self.vivos.remove(id); self.enumerar(); self.retratar() }
+    pub fn nome_mudou(&mut self) { if MESA.visivel.load(Relaxed) { self.enumerar(); self.retratar() } }
+    /// Wheel over the taskbar icon of a program (`x` in lower case): its name, new volume. None = it has no sound now.
+    pub fn roda(&mut self, x: &str, d: i32) -> Option<(String, i32)> {
+        let achar = |m: &mut Self| { let x = m.sess.iter().find(|s| s.lado == 0 && s.x.eq_ignore_ascii_case(x))?.x.clone(); m.volume_de(0, &x).map(|v| (x, v)) };
+        let (x, (v, mudo)) = achar(self).or_else(|| { self.enumerar(); achar(self) })?;
+        let n = (v + d).clamp(0, 100);
+        self.volume_programa(0, &x, Some(n), (mudo && d > 0).then_some(false));
+        if MESA.visivel.load(Relaxed) { self.retratar() }
+        Some((self.progs[0].get(&x).map_or(x, |p| p.n.clone()), if mudo && d < 0 { 0 } else { n }))
+    }
     /// Sound programs the Mixer shows (screen closed: the ones playing now), for the taskbar wheel.
     pub fn mostrados(&mut self) -> HashSet<String> {
         let vis = MESA.visivel.load(Relaxed);

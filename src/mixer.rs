@@ -1,7 +1,7 @@
 //! Mixer screen: devices, programs, copies, meters. Shows what the engine sees (motor::mesa) and keeps what the user just moved for a moment,
 //! so a slower answer never pulls a control back. Tests and photos use sample data with the same rules.
 use crate::{Aparelho, Barrinha, Janela, LinhaPop, Mix, Opcao, Prog, app::app, icones, sistema};
-use fah::{motor::{self, Situacao, aparelhos::{self, LIGADO}, copias::{self, Vol}, mesa::{self, MESA}}, util::agora};
+use fah::{predef::primeiro, motor::{self, Situacao, aparelhos::{self, LIGADO}, copias::{self, Vol}, mesa::{self, MESA}}, util::agora};
 use slint::{Color, ComponentHandle, Image, Model, ModelRc, VecModel};
 use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::atomic::Ordering::Relaxed};
 
@@ -9,7 +9,7 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::atomic::Ordering::R
 struct Programa { x: String, n: String, v: i32, mudo: bool, fechado: bool, img: Option<Image> }
 /// ic: 0 headphones, 1 box, 2 mic. byp: 0 off, 1 on, 2 waiting.
 #[derive(Clone)]
-struct Disp { id: String, n: String, ic: i32, vol: i32, mudo: bool, byp: i32, formato: String, canais: String, fixos: Vec<Programa> }
+struct Disp { id: String, n: String, desc: String, ic: i32, vol: i32, mudo: bool, byp: i32, formato: String, canais: String, fixos: Vec<Programa> }
 #[derive(Default, Clone, Copy)]
 struct Medida { alvo: f32, n: f32, pk: f32, seg: f32 }
 /// One side; `padrao` = the Windows default (past the end = none).
@@ -69,7 +69,7 @@ impl Mesa {
     fn amostra() -> Self {
         let p = |n: &str, v| Programa { x: n.to_lowercase(), n: n.into(), v, mudo: false, fechado: false, img: None };
         let ic = |c: &str| Image::load_from_svg_data(format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 48 48"><circle cx="24" cy="24" r="22" fill="{c}"/><path d="M14 19c7-2 14-1 20 2M15 25c6-1.5 11-1 16 1.5M16 31c5-1 9-.5 13 1" stroke="#000" stroke-width="3" fill="none" stroke-linecap="round"/></svg>"##).as_bytes()).ok();
-        let d = |id: &str, n: &str, ic, vol, fixos| Disp { id: id.into(), n: n.into(), ic, vol, mudo: false, byp: 0, formato: "48 kHz".into(), canais: "Estéreo".into(), fixos };
+        let d = |id: &str, n: &str, ic, vol, fixos| Disp { id: id.into(), n: n.into(), desc: n.into(), ic, vol, mudo: false, byp: 0, formato: "48 kHz".into(), canais: "Estéreo".into(), fixos };
         Self { lados: [
             Lado { ds: vec![d("fone", "Fone de ouvido", 0, 72, vec![]), d("caixa", "Caixas de som", 1, 40, vec![]), d("tv", "LG HDR 4K", 1, 100, vec![p("Vídeo", 70), p("Steam", 50)])],
                 soltos: vec![p("Spotify", 100), Programa { img: ic("#4c8bf5"), ..p("Chrome", 80) }, p("Discord", 100)], ..Default::default() },
@@ -103,7 +103,7 @@ impl Mesa {
             let ds: Vec<Disp> = r[l].disps.iter().map(|d| { let k = format!("{}:{}", LADO[l], d.id); let meu = self.lados[l].ds.iter().find(|m| m.id == d.id);
                 let vol = meu.filter(|_| self.fresco(&k)).map_or((d.vol, d.mudo), |m| (m.vol, m.mudo));
                 Disp { ic: l as i32 * 2, vol: vol.0, mudo: vol.1, byp: if self.fresco("byp") { meu.map_or(0, |m| m.byp) } else { estado_byp(l, &d.id) }, formato: d.formato.map(|f| khz(f.taxa)).unwrap_or_default(), canais: d.formato.map(|f| canais(f.canais)).unwrap_or_default(),
-                    fixos: match meu.filter(|_| presos) { Some(m) => m.fixos.clone(), None => d.fixos.iter().map(|p| prog(self, p)).collect() }, id: d.id.clone(), n: d.nome.clone() } }).collect();
+                    fixos: match meu.filter(|_| presos) { Some(m) => m.fixos.clone(), None => d.fixos.iter().map(|p| prog(self, p)).collect() }, id: d.id.clone(), n: d.nome.clone(), desc: d.desc.clone() } }).collect();
             let soltos: Vec<Programa> = if presos { self.lados[l].soltos.clone() } else { r[l].soltos.iter().map(|p| prog(self, p)).collect() };
             // the chosen default stays on screen until Windows confirms it (Bluetooth takes its time), 6 s at most
             let real = r[l].disps.iter().position(|d| d.padrao);
@@ -174,7 +174,7 @@ impl Mesa {
         let s = motor::situacao();
         if on && s.mic.is_none() {
             motor::fazer(|m| { m.ligar_mic(true); });
-            let t = if s.sem_cabo_mic { s.erro_mic.unwrap_or("Falta um cabo virtual para o microfone".into()) } else { "Liguei o microfone do FAH: quem está na chamada ouve junto com a sua voz".into() };
+            let t = if s.sem_cabo_mic { s.erro_mic.unwrap_or(crate::inicio::SEM_MIC.into()) } else { "Liguei o microfone do FAH: quem está na chamada ouve junto com a sua voz".into() };
             app(|a| a.recado_por(&t, if s.sem_cabo_mic { 5000 } else { 2200 }));
         }
     }
@@ -299,7 +299,7 @@ impl Mesa {
         let dica_byp = format!("Bypass\n{}, no volume desta faixa", match (d.byp, l) { (1, 0) => format!("Ligado: o som deste aparelho também sai em {pd}. Clique para desligar"), (1, _) => format!("Ligado: você ouve este microfone em {pd}. Clique para desligar"),
             (2, 0) if pad => "Pausado: este aparelho é o som padrão. Volta quando outro virar o padrão".into(), (2, _) => "Pausado: o aparelho não respondeu. O FAH tenta de novo sozinho".into(),
             (_, 0) => format!("Clique: tudo que toca neste aparelho também sai em {pd}"), _ => format!("Clique: você ouve este microfone em {pd} (use fone para não microfonar)") });
-        Aparelho { k: format!("{}:{}", LADO[l], d.id).into(), n: d.n.as_str().into(), ic: d.ic, vol: d.vol, mudo: d.mudo, byp: d.byp, total: t.len() as i32, dica: dica.into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join("\n").into(), dica_byp: dica_byp.into(),
+        Aparelho { k: format!("{}:{}", LADO[l], d.id).into(), n: if d.desc.is_empty() { primeiro(&d.n) } else { d.desc.as_str() }.into(), cheio: d.n.as_str().into(), ic: d.ic, vol: d.vol, mudo: d.mudo, byp: d.byp, total: t.len() as i32, dica: dica.into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join("\n").into(), dica_byp: dica_byp.into(),
             dica_cx: t.iter().map(|p| format!("{}{}", p.n, if p.cp > 0 { " (também toca aqui)" } else { "" })).collect::<Vec<_>>().join(", ").into(), fixos: ModelRc::new(VecModel::from_iter(t.into_iter().take(4))) }
     }
     fn vis_fila(&self, l: usize) -> Vec<Prog> {
@@ -350,11 +350,15 @@ impl Mesa {
             }
             "fmt" => {
                 let Some(d) = self.disp(&k) else { return self.fechar(t) };
-                titulo = format!("Formato de {}", d.n);
+                titulo = format!("Formato de {}", primeiro(&d.n));
                 sub = format!("O mesmo ajuste das configurações de som do Windows{}", if d.canais.is_empty() { String::new() } else { format!(" · {}", d.canais) });
                 let atual = MESA.retrato.lock().unwrap()[l].disps.iter().find(|x| x.id == d.id).and_then(|x| x.formato);
                 sub2 = if !self.lidos { "Lendo formatos…".into() } else if self.formatos.is_empty() { format!("{}O aparelho não informou outros formatos.", atual.map(|f| format!("Atual: {} bits · {}. ", f.bits, khz(f.taxa))).unwrap_or_default()) } else { String::new() };
                 opcoes = self.formatos.iter().map(|f| Opcao { id: format!("{}|{}", f.bits, f.taxa).into(), n: format!("{} bits · {}", f.bits, khz(f.taxa)).into(), d: if f.bits >= 24 { "estúdio" } else { match f.taxa { 44100 => "CD", 48000 => "DVD", _ => "" } }.into(), on: atual.is_some_and(|a| (a.bits, a.taxa) == (f.bits, f.taxa)) }).collect();
+            }
+            "nome" => {
+                let Some(d) = self.disp(&k) else { return self.fechar(t) };
+                titulo = "Nome do aparelho".into(); sub = "Muda também no Windows. Deixe vazio para voltar ao nome original.".into(); sub2 = d.desc.clone();
             }
             "off" => {
                 if self.lados[l].desligados.is_empty() { return self.fechar(t) }
@@ -423,7 +427,7 @@ impl TelaMixer {
     /// The engine changed: what is being heard.
     pub fn situacao(&self, s: &Situacao) {
         let sem = [if s.saida.is_some() { String::new() } else { "O som está desligado: ligue o som na tela Início para comparar".into() },
-            if s.mic.is_some() { String::new() } else { s.erro_mic.clone().unwrap_or(if s.sem_cabo_mic { "Falta um cabo virtual para o microfone" } else { "Ligue o microfone na tela Início para ouvir" }.into()) }];
+            if s.mic.is_some() { String::new() } else { s.erro_mic.clone().unwrap_or(if s.sem_cabo_mic { crate::inicio::SEM_MIC } else { "Ligue o microfone na tela Início para ouvir" }.into()) }];
         let mut comp = false; app(|a| comp = a.inicio.comparando());
         let ouv = [comp as i32, if s.ouvir_sai { 2 } else { s.ouvir as i32 }];
         if !self.m.borrow().real { return }
@@ -459,6 +463,12 @@ impl TelaMixer {
             _ => {}
         }
     }
+    fn renomear(&self, t: &str) {
+        let (_, k, ..) = self.m.borrow().pop.clone();
+        let (l, id, novo) = (Mesa::lado(&k), k.get(4..).unwrap_or_default().to_string(), t.to_string());
+        self.muda(|m| { m.pop = Default::default(); if !m.real && !novo.trim().is_empty() && let Some(d) = m.disp_mut(&k) { (d.n, d.desc) = (novo.trim().into(), novo.trim().into()) } });
+        if self.m.borrow().real { motor::fazer(move |m| if let Err(e) = m.renomear(l == 0, &id, &novo) { motor::aviso(e) }) }
+    }
     fn desativar(&self) {
         let (_, k, ..) = self.m.borrow().pop.clone();
         let (n, real) = { let m = self.m.borrow(); if m.e_padrao(&k) { return } (m.disp(&k).map(|d| d.n.clone()).unwrap_or_default(), m.real) };
@@ -485,6 +495,7 @@ impl TelaMixer {
         liga!(on_fecha, |m| m.pop = Default::default());
         { let s = s.clone(); t.on_aceita(move |k, p, alt| if p.k.is_empty() { 0 } else { s.m.try_borrow().map_or(0, |m| m.aceita(&k, &p, alt)) }); }
         { let s = s.clone(); t.on_opcao(move |id| s.opcao(&id)); }
+        { let s = s.clone(); t.on_renomear(move |n| s.renomear(&n)); }
         { let s = s.clone(); t.on_desativar(move || s.desativar()); }
         let r = s.clone();
         t.on_abre(move |tipo, k, de, cp| {

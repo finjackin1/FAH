@@ -92,6 +92,16 @@ pub fn prender(pid: u32, saida: bool, id: Option<&str>) -> Result<()> {
     }
 }
 
+/// The part of the name before the "(driver)".
+pub const DESC: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0), pid: 2 };
+/// New name of a device, like in the Sound panel.
+pub fn renomear(id: &str, nome: &str) -> Result<()> {
+    #[repr(C)] struct Pv { vt: u16, r: [u16; 3], p: *const u16, x: u64 }
+    let n = HSTRING::from(nome);
+    let v = Pv { vt: 31, r: [0; 3], p: n.as_ptr(), x: 0 };                       // VT_LPWSTR
+    unsafe { politica()?.SetPropertyValue(PCWSTR(HSTRING::from(id).as_ptr()), 0, &DESC as *const _ as _, &v as *const _ as _).ok() }
+}
+
 /// Endpoint on / off, like "Disable" in the Sound panel.
 pub fn visivel(id: &str, v: bool) -> Result<()> { if simulado(true).is_some() { return Ok(()) } unsafe { politica()?.SetEndpointVisibility(PCWSTR(HSTRING::from(id).as_ptr()), v as i32).ok() } }
 

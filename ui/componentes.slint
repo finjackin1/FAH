@@ -32,18 +32,28 @@ export global Dica {
     in-out property <length> x;
     in-out property <length> y;
     in-out property <bool> acima;
+    in-out property <bool> viva;        // the button under the mouse still wants it; without this for a moment, it goes away
 }
 
 export component ComDica inherits Rectangle {
     in property <string> dica;
     in property <bool> dica-acima;
     in property <bool> sobre;
+    property <bool> aberta;
+    function solta() { if (root.aberta) { root.aberta = false; Dica.texto = ""; } }
+    // 600 ms still over it, then says every 200 ms that it is still there: a button that vanishes with the mouse on it leaves no tip behind
     t := Timer {
-        interval: 600ms; running: root.sobre && root.dica != "";
-        triggered => { t.running = false; Dica.texto = root.dica; Dica.acima = root.dica-acima;
-            Dica.x = root.absolute-position.x + root.width / 2; Dica.y = root.absolute-position.y + (root.dica-acima ? 0px : root.height); }
+        interval: root.aberta ? 200ms : 600ms; running: root.sobre && root.dica != "";
+        triggered => {
+            if (!root.aberta) {
+                root.aberta = true; Dica.acima = root.dica-acima;
+                Dica.x = root.absolute-position.x + root.width / 2; Dica.y = root.absolute-position.y + (root.dica-acima ? 0px : root.height);
+            }
+            Dica.texto = root.dica; Dica.viva = true;
+        }
     }
-    changed sobre => { if (!root.sobre && Dica.texto == root.dica) { Dica.texto = ""; } if (root.sobre) { t.running = true; } }
+    changed sobre => { if (!root.sobre) { root.solta(); } }
+    changed dica => { if (root.dica == "") { root.solta(); } else if (root.aberta) { Dica.texto = root.dica; } }
 }
 
 export component Botao inherits ComDica {

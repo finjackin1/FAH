@@ -247,17 +247,22 @@ pub fn escolher(titulo: &'static str, filtro: (&'static str, &'static str), q: A
 }
 pub fn abrir(url: &str) { unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(url), None, None, SW_SHOWNORMAL); } }
 
-// ---- start with Windows (own entry, never the current FAH's)
+// ---- start with Windows (same entry as the C# FAH, whose place this one takes)
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const ESPERA: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Serialize";
-const MARCA: &str = r"Software\FAH-rust";
+const MARCA: &str = r"Software\FAH";
+/// The ones in Rust before 2.0.
+const VELHA: &str = "FAH-rust";
 pub fn inicio(on: bool, rapido: bool) {
     if !base::instalado() { return }
     let r = (|| -> windows_registry::Result<()> {
         let k = CURRENT_USER.create(RUN)?;
         let v = format!("\"{}\" --bandeja", base::exe().display());
-        let atual = k.get_string("FAH-rust").ok();
-        if on && atual.as_deref() != Some(&v) { k.set_string("FAH-rust", &v)? } else if !on && atual.is_some() { k.remove_value("FAH-rust")? }
+        let atual = k.get_string("FAH").ok();
+        // off: an entry of a FAH in another folder stays
+        if on && atual.as_deref() != Some(&v) { k.set_string("FAH", &v)? } else if !on && atual.is_some_and(|a| a.eq_ignore_ascii_case(&v)) { k.remove_value("FAH")? }
+        if k.get_string(VELHA).is_ok() { k.remove_value(VELHA)? }
+        if let Ok(m) = CURRENT_USER.options().read().write().open(format!(r"Software\{VELHA}")) && m.get_u32("InicioRapido") == Ok(1) { CURRENT_USER.create(MARCA)?.set_u32("InicioRapido", 1)?; m.remove_value("InicioRapido")? }
         // Explorer waits before it opens the programs of the start: written only while the switch is on, and only our own values are removed
         if on && rapido {
             let s = CURRENT_USER.create(ESPERA)?;

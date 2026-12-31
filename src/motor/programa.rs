@@ -37,8 +37,9 @@ fn cliente(pid: u32) -> Result<IAudioClient> {
 
 impl Copia {
     /// nivelar = leveled to the loudness of the voice first (copies sent into the mic). espreita = (ceiling, first sound):
-    /// anything captured above the ceiling is dropped before the gain (sound without a cable: the program was not turned down yet).
-    pub fn abrir(pid: u32, para: Arc<Leitor>, ganho: Ganho, nivelar: bool, mut espreita: Option<(f32, Option<Box<dyn FnOnce() + Send>>)>) -> Result<Self> {
+    /// anything captured above the ceiling is dropped before the gain (sound without a cable: the program was not turned down yet). The flag = the
+    /// program plays at full volume in a muted output: no ceiling and no gain.
+    pub fn abrir(pid: u32, para: Arc<Leitor>, ganho: Ganho, nivelar: bool, mut espreita: Option<(f32, Option<Box<dyn FnOnce() + Send>>, Arc<AtomicBool>)>) -> Result<Self> {
         let pico = Arc::new(F32::default());
         let pk = pico.clone();
         let (_fio, ()) = Fio::novo("programa", move |s| {
@@ -48,7 +49,7 @@ impl Copia {
                 c.SetEventHandle(s.0)?; let r = c.GetService()?; c.Start()?; r
             };
             let (mut buf, mut desfaz, mut nivel, mut v_at) = (Vec::new(), Desfaz::default(), nivelar.then(NivelPrograma::default), 1f32);
-            let mut fecha = 0;
+            let (mut fecha, mut era) = (0, false);
             let mut volta = move || -> Result<()> {
                 let _vivo = &c;
                 unsafe {
@@ -58,10 +59,13 @@ impl Copia {
                         buf.clear();
                         if fl & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 { buf.resize(q as usize * 2, 0.) } else { buf.extend_from_slice(std::slice::from_raw_parts(d as *const f32, q as usize * 2)) }
                         r.ReleaseBuffer(q)?;
-                        if let Some((teto, ouviu)) = &mut espreita {
+                        if let Some((teto, ouviu, inteiro)) = &mut espreita {
+                            let i = inteiro.load(Relaxed);
+                            if i && !era { (desfaz, fecha) = (Desfaz::default(), 0) }                    // never the old gain over the full sound
+                            era = i;
                             let topo = buf.iter().fold(0f32, |a, x| a.max(x.abs()));
                             if topo > 0. && let Some(f) = ouviu.take() { f() }
-                            if topo > *teto { fecha = agora() + 150 }
+                            if !i && topo > *teto { fecha = agora() + 150 }
                             if agora() < fecha { buf.fill(0.) }
                         }
                         let (e, v) = ganho();
@@ -99,6 +103,62 @@ impl Desfaz {
 #[cfg(test)]
 mod testes_volume {
     use super::*;
+    /// By hand, only pins (FAH_ACAO = prender) or unpins, and says where the program plays.
+    #[test] fn so_prender() {
+        let (Some(pid), Some(nome), Ok(acao)) = (std::env::var("FAH_PID").ok().and_then(|p| p.parse::<u32>().ok()), std::env::var("FAH_PARADA").ok(), std::env::var("FAH_ACAO")) else { return };
+        use super::super::{aparelhos::*, direto::sessoes_de};
+        com();
+        if acao == "ouvir" {
+            let c = Copia::abrir(pid, Leitor::novo(100), Box::new(|| (1., 1.)), false, None).unwrap();
+            std::thread::sleep(Duration::from_millis(700)); c.pico.tomar(); std::thread::sleep(Duration::from_millis(500));
+            println!("gravador ouve {:.5}", c.pico.tomar());
+        }
+        let pais: std::collections::HashMap<u32, u32> = processos().iter().map(|p| (p.0, p.1)).collect();
+        for p in listar(true, LIGADO).unwrap() { for s in sessoes_de(&p.id) { if s.pid == pid || pais.get(&s.pid) == Some(&pid) {
+            println!("{} toca em {} (ativa {})", s.pid, p.nome, s.ativa());
+            if acao == "prender" { let alvo = listar(true, LIGADO).unwrap().into_iter().find(|p| p.nome.contains(&nome)).unwrap(); println!("{:?}", prender(s.pid, true, Some(&alvo.id))) }
+            if acao == "soltar" { println!("{:?}", prender(s.pid, true, None)) }
+            if acao == "fechar" {                                            // the handle keeps the process known to Windows after it ends
+                use windows::Win32::System::Threading::*;
+                let h = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE, false, s.pid) }.unwrap();
+                let _ = std::process::Command::new("taskkill").args(["/F", "/T", "/PID", &pid.to_string()]).output();
+                println!("fechou {:?}", unsafe { WaitForSingleObject(h, 5000) });
+                std::thread::sleep(Duration::from_millis(1500));
+                println!("soltar depois de fechado Ok? {:?}", prender(s.pid, true, None));
+                unsafe { CloseHandle(h).unwrap() }
+            }
+        } } }
+    }
+    /// By hand: FAH_PID = a browser playing a quiet tone, FAH_PARADA = part of the name of an idle output. What a recorder of that program alone gets,
+    /// before, moved to the idle output (muted, volume 0) and back.
+    #[test] fn gravador_de_um_programa() {
+        let (Some(pid), Some(nome)) = (std::env::var("FAH_PID").ok().and_then(|p| p.parse::<u32>().ok()), std::env::var("FAH_PARADA").ok()) else { return };
+        use super::super::{aparelhos::*, direto::sessoes_de};
+        com();
+        let parada = listar(true, LIGADO).unwrap().into_iter().find(|p| p.nome.contains(&nome)).unwrap();
+        let real = padrao_papel(true, 0).unwrap();
+        assert!(parada.id != real);
+        let v: windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume = unsafe { abrir(&parada.id).unwrap().Activate(windows::Win32::System::Com::CLSCTX_ALL, None).unwrap() };
+        let (era, mudo) = unsafe { (v.GetMasterVolumeLevelScalar().unwrap(), v.GetMute().unwrap()) };
+        unsafe { v.SetMute(true, std::ptr::null()).unwrap() }
+        let l = Leitor::novo(100);
+        let c = Copia::abrir(pid, l.clone(), Box::new(|| (1., 1.)), false, None).unwrap();
+        let ps = processos();
+        let pais: std::collections::HashMap<u32, u32> = ps.iter().map(|p| (p.0, p.1)).collect();
+        let meu = |mut p: u32| { for _ in 0..9 { if p == pid { return true } match pais.get(&p) { Some(x) => p = *x, None => return false } } false };
+        let onde = |id: &str| sessoes_de(id).iter().filter(|s| meu(s.pid) && s.ativa()).map(|s| s.pid).collect::<Vec<_>>();
+        let ver = |t: &str| { c.pico.tomar(); std::thread::sleep(Duration::from_millis(400)); println!("{t}: gravador {:.6}, na real {:?}, na parada {:?}", c.pico.tomar(), onde(&real), onde(&parada.id)) };
+        std::thread::sleep(Duration::from_millis(600)); ver("como esta");
+        let alvos: Vec<u32> = onde(&real);
+        let t = std::time::Instant::now();
+        for p in &alvos { println!("prender {p}: {:?}", prender(*p, true, Some(&parada.id))) }
+        let mut fim = None; for _ in 0..200 { if !onde(&parada.id).is_empty() { fim = Some(t.elapsed()); break } std::thread::sleep(Duration::from_millis(10)) }
+        println!("mudou em {fim:?}");
+        for vol in [1f32, 0.02, 0.] { unsafe { v.SetMasterVolumeLevelScalar(vol, std::ptr::null()).unwrap(); v.SetMute(true, std::ptr::null()).unwrap() } ver(&format!("parada muda, volume {vol}")) }
+        for p in &alvos { println!("soltar {p}: {:?}", prender(*p, true, None)) }
+        std::thread::sleep(Duration::from_millis(800)); ver("de volta");
+        unsafe { v.SetMasterVolumeLevelScalar(era, std::ptr::null()).unwrap(); v.SetMute(mudo.as_bool(), std::ptr::null()).unwrap() }
+    }
     /// Volume of the program or device changes while old sound is on its way: never louder than it should be.
     #[test] fn volume_nunca_da_pancada() {
         for (antes, depois) in [(1f32, 0.02f32), (0.02, 1.), (0.5, 0.0001), (1., 0.05)] {
@@ -128,7 +188,7 @@ mod testes_volume {
             let mut enche = |q: u32| unsafe { let b = std::slice::from_raw_parts_mut(r.GetBuffer(q).unwrap() as *mut f32, q as usize * 2); for x in b.chunks_exact_mut(2) { n += 1; x.fill((std::f64::consts::TAU * n as f64 / 48.).sin() as f32 * 0.5) } r.ReleaseBuffer(q, 0).unwrap() };
             enche(tam); unsafe { c.Start().unwrap() }
             let l = Leitor::novo(100);
-            let copia = Copia::abrir(std::process::id(), l.clone(), Box::new(move || (1. / k, 1.)), false, Some((4. * k, None))).unwrap();
+            let copia = Copia::abrir(std::process::id(), l.clone(), Box::new(move || (1. / k, 1.)), false, Some((4. * k, None, Default::default()))).unwrap();
             let mut y = Vec::new();
             for _ in 0..200 { std::thread::sleep(Duration::from_millis(10)); let q = tam - unsafe { c.GetCurrentPadding().unwrap() }; if q > 0 { enche(q) } let mut o = [0f32; 960]; if l.ler(&mut o) { y.extend(o.iter().step_by(2).map(|v| f64::from(*v))) } }
             unsafe { for i in 0..can.GetChannelCount().unwrap() { can.SetChannelVolume(i, 1., std::ptr::null()).unwrap() } v.SetMasterVolume(1., std::ptr::null()).unwrap(); c.Stop().unwrap() }

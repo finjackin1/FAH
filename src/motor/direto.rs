@@ -1,8 +1,8 @@
 //! Sound without a cable. Each program on the main output is turned down to K (-80 dB, on the channel volumes of its session: the
 //! slider Windows shows does not move), captured straight from Windows, multiplied back, and played on the same output with the effects.
 //! Windows remembers channel volumes per program: that memory is set back to 1 right after each hold, so a program never opens silent.
-use super::{Motor, aparelhos::{LIGADO, abrir, com, listar}, chamadas, copias, fazer, fluxo::{Leitor, Saida}, mesa::arquivo_de, programa::{Copia, processos}};
-use crate::base::{self, log, sim};
+use super::{Motor, abrigo::{self, Abrigo}, aparelhos::{LIGADO, abrir, com, listar, prender}, chamadas, copias, fazer, fluxo::{Leitor, Saida}, mesa::arquivo_de, programa::{Copia, processos}};
+use crate::base::{self, log};
 use std::{collections::{HashMap, HashSet}, path::Path, sync::{Arc, Mutex, atomic::{AtomicBool, Ordering::Relaxed}}};
 use windows::{Win32::{Foundation::S_OK, Media::Audio::{Endpoints::IAudioMeterInformation, *}, System::Com::CLSCTX_ALL}, core::{Interface, Ref, Result, implement}};
 
@@ -20,9 +20,7 @@ fn gravador(x: &str) -> bool { GRAVADORES.iter().any(|g| g.eq_ignore_ascii_case(
 
 /// No usable cable on this PC: the sound goes without one until a cable shows up.
 pub static SOZINHO: AtomicBool = AtomicBool::new(false);
-/// "Usar sem cabo" in the cable screen, even with a cable around.
-pub fn escolhido() -> bool { sim(&base::estado("semcabo"), false) }
-pub fn sem_cabo() -> bool { !super::tela::em_uso() && (escolhido() || SOZINHO.load(Relaxed)) }
+pub fn sem_cabo() -> bool { !super::tela::em_uso() && SOZINHO.load(Relaxed) }
 
 /// Programs held now (lower case).
 static PRESOS: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -51,14 +49,16 @@ impl Ses {
     fn intocavel(&self) -> bool { self.x.is_empty() || chamadas::e_chamada(&self.x) || chamadas::fixado(&self.x) || gravador(&self.x) }
     fn estado(&self) -> Canais { unsafe { canais(&(0..self.can.GetChannelCount().unwrap_or(0)).map(|i| self.can.GetChannelVolume(i).unwrap_or(-1.)).collect::<Vec<_>>()) } }
     fn por(&self, v: f32) { unsafe { for i in 0..self.can.GetChannelCount().unwrap_or(0) { let _ = self.can.SetChannelVolume(i, v, std::ptr::null()); } } }
-    fn soltar(&self) -> bool { let p = self.estado() == Canais::Preso; if p { self.por(1.) } p }
+    pub fn volume(&self) -> (f32, bool) { unsafe { (self.vol.GetMasterVolume().unwrap_or(1.), self.vol.GetMute().is_ok_and(|m| m.as_bool())) } }
+    pub fn por_volume(&self, v: (f32, bool)) { if self.volume() != v { unsafe { let _ = self.vol.SetMasterVolume(v.0, std::ptr::null()); let _ = self.vol.SetMute(v.1, std::ptr::null()); } } }
+    pub fn soltar(&self) -> bool { let p = self.estado() == Canais::Preso; if p { self.por(1.) } p }
     /// Channels the program sends.
     pub fn canais(&self) -> u32 { unsafe { self.can.GetChannelCount().unwrap_or(0) } }
     pub fn ativa(&self) -> bool { unsafe { self.c.GetState() }.is_ok_and(|e| e == AudioSessionStateActive) }
     /// Sound the user should be hearing right now.
     fn toca(&self) -> bool { unsafe { self.med.GetPeakValue().unwrap_or(0.) > 0.01 && self.vol.GetMasterVolume().unwrap_or(0.) > 0.01 && !self.vol.GetMute().is_ok_and(|m| m.as_bool()) } }
 }
-fn sessoes(m: &IAudioSessionManager2) -> Result<Vec<Ses>> {
+pub fn sessoes(m: &IAudioSessionManager2) -> Result<Vec<Ses>> {
     let mut v = Vec::new();
     unsafe {
         let l = m.GetSessionEnumerator()?;
@@ -68,7 +68,7 @@ fn sessoes(m: &IAudioSessionManager2) -> Result<Vec<Ses>> {
     }
     Ok(v)
 }
-fn gerente(id: &str) -> Result<IAudioSessionManager2> { unsafe { abrir(id)?.Activate(CLSCTX_ALL, None) } }
+pub fn gerente(id: &str) -> Result<IAudioSessionManager2> { unsafe { abrir(id)?.Activate(CLSCTX_ALL, None) } }
 
 /// Programs with sound open in an output.
 pub fn sessoes_de(id: &str) -> Vec<Ses> { gerente(id).and_then(|m| sessoes(&m)).unwrap_or_default() }
@@ -129,8 +129,8 @@ impl IAudioSessionNotification_Impl for Nova_Impl {
     }
 }
 
-struct Prog { c: Copia, l: Arc<Leitor>, /** sound came from it: only then it is turned down (a program that just records never is) */ ouviu: Arc<AtomicBool>, vale: Arc<AtomicBool>, x: String, calado: u32 }
-pub struct Direto { id: String, m: IAudioSessionManager2, nova: IAudioSessionNotification, progs: HashMap<u32, Prog>, nao: HashSet<u32> }
+struct Prog { c: Copia, l: Arc<Leitor>, /** sound came from it: only then it is turned down (a program that just records never is) */ ouviu: Arc<AtomicBool>, vale: Arc<AtomicBool>, /** at full volume in the muted output */ inteiro: Arc<AtomicBool>, x: String, calado: u32 }
+pub struct Direto { id: String, m: IAudioSessionManager2, nova: IAudioSessionNotification, progs: HashMap<u32, Prog>, nao: HashSet<u32>, /** do not follow to the muted output */ ficam: HashSet<String> }
 impl Drop for Direto {
     fn drop(&mut self) {
         unsafe { let _ = self.m.UnregisterSessionNotification(&self.nova); }
@@ -157,43 +157,68 @@ impl Direto {
         let nova: IAudioSessionNotification = Nova.into();
         unsafe { m.RegisterSessionNotification(&nova)? }
         let _ = base::gravar(&base::dados(ARQ), "");                         // written first: after a crash the programs are still let go
-        Ok(Self { id: id.into(), m, nova, progs: HashMap::new(), nao: HashSet::new() })
+        Ok(Self { id: id.into(), m, nova, progs: HashMap::new(), nao: HashSet::new(), ficam: HashSet::new() })
     }
+    /// The muted output is being left: full sound is no longer expected.
+    pub fn voltar(&self) { for p in self.progs.values() { p.inteiro.store(false, Relaxed) } }
     /// Programs come and go. Some(name) = Windows does not let this one be captured, so it plays without effects.
-    pub fn acertar(&mut self, saida: &Saida) -> Vec<String> {
+    pub fn acertar(&mut self, saida: &Saida, ab: Option<&Abrigo>) -> Vec<String> {
         let Ok(aqui) = sessoes(&self.m) else { return vec![] };
+        let la = ab.and_then(|a| sessoes(&a.m).ok()).unwrap_or_default();
         let mut avisar = Vec::new();
         // the meter moves but nothing arrives (protected sound): it must not stay silent
         for (pid, p) in &mut self.progs {
             let veio = p.c.pico.tomar() > 0.;
-            p.calado = if !veio && p.vale.load(Relaxed) && aqui.iter().any(|s| s.pid == *pid && s.toca()) { p.calado + 1 } else { 0 };
+            p.calado = if !veio && p.vale.load(Relaxed) && aqui.iter().chain(&la).any(|s| s.pid == *pid && s.toca()) { p.calado + 1 } else { 0 };
             if p.calado >= 3 { self.nao.insert(*pid); avisar.push(p.x.clone()) }
         }
         let pais: HashMap<u32, u32> = processos().into_iter().map(|p| (p.0, p.1)).collect();
         self.nao.retain(|p| pais.contains_key(p));
         let livre = |s: &Ses| !s.intocavel() && !self.nao.contains(&s.pid) && s.estado() != Canais::Dele;
-        let mut fora: HashSet<u32> = aqui.iter().filter(|s| !livre(s)).map(|s| s.pid).collect();
+        for s in la.iter().filter(|s| !livre(s) && s.ativa()) { let _ = prender(s.pid, true, None); }          // it plays straight: not from there
+        let mut fora: HashSet<u32> = aqui.iter().chain(&la).filter(|s| !livre(s)).map(|s| s.pid).collect();
         fora.insert(std::process::id());                                     // whoever started FAH (Explorer) would bring its output back in: echo
-        for p in listar(true, LIGADO).unwrap_or_default().iter().filter(|p| p.id != self.id) { fora.extend(gerente(&p.id).and_then(|m| sessoes(&m)).unwrap_or_default().iter().filter(|s| s.ativa()).map(|s| s.pid)) }
-        let raiz = raizes(&aqui.iter().map(|s| s.pid).collect(), &fora, &pais);
+        for p in listar(true, LIGADO).unwrap_or_default().iter().filter(|p| p.id != self.id && ab.is_none_or(|a| a.id != p.id)) { fora.extend(gerente(&p.id).and_then(|m| sessoes(&m)).unwrap_or_default().iter().filter(|s| s.ativa()).map(|s| s.pid)) }
+        let raiz = raizes(&aqui.iter().chain(&la).map(|s| s.pid).collect(), &fora, &pais);
 
         self.progs.retain(|pid, p| { let fica = raiz.contains(pid); if !fica { p.vale.store(false, Relaxed); saida.remover(&p.l) } fica });
         for pid in raiz {
             if self.progs.contains_key(&pid) { continue }
-            let x = aqui.iter().find(|s| s.pid == pid).map(|s| s.x.clone()).unwrap_or_default();
+            let x = aqui.iter().chain(&la).find(|s| s.pid == pid).map(|s| s.x.clone()).unwrap_or_default();
             let (l, vale) = (saida.antes(30), Arc::new(AtomicBool::new(false)));
-            let ouviu = Arc::new(AtomicBool::new(false));
-            let (v, n, o) = (vale.clone(), x.clone(), ouviu.clone());
-            match Copia::abrir(pid, l.clone(), Box::new(move || if v.load(Relaxed) { copias::ganho_direto(&n) } else { (0., 1.) }), false, Some((SOLTO, Some(Box::new(move || { o.store(true, Relaxed); fazer(Motor::acertar_direto) }))))) {
-                Ok(c) => { self.progs.insert(pid, Prog { c, l, ouviu, vale, x, calado: 0 }); }
+            let (ouviu, inteiro) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+            let (v, n, o, i) = (vale.clone(), x.clone(), ouviu.clone(), inteiro.clone());
+            match Copia::abrir(pid, l.clone(), Box::new(move || if !v.load(Relaxed) { (0., 1.) } else if !i.load(Relaxed) { copias::ganho_direto(&n) } else { (1., 1.) }), false, Some((SOLTO, Some(Box::new(move || { o.store(true, Relaxed); fazer(Motor::acertar_direto) })), inteiro.clone()))) {
+                Ok(c) => { self.progs.insert(pid, Prog { c, l, ouviu, vale, inteiro, x, calado: 0 }); }
                 Err(e) => { log(format!("sem cabo: {x} ({pid}): {e}")); saida.remover(&l); self.nao.insert(pid); avisar.push(x) }
             }
         }
         let (mut mudou, mut nomes) = (false, Vec::new());
         let prontos: Vec<u32> = self.progs.iter().filter(|(_, p)| p.ouviu.load(Relaxed)).map(|p| *p.0).collect();
+        // a recorder of single programs is open: they go, whole, to the muted output
+        let mut la_fora: HashSet<u32> = HashSet::new();
+        for pid in &prontos {
+            let p = &self.progs[pid];
+            let da = |v: &'_ [Ses]| -> Vec<usize> { (0..v.len()).filter(|i| v[*i].ativa() && (v[*i].pid == *pid || descende(&pais, v[*i].pid, *pid))).collect() };
+            let (r, l) = (da(&aqui), da(&la));
+            let ok = ab.is_some_and(|a| {
+                if !abrigo::pode(&p.x) || self.ficam.contains(&p.x) { for i in &l { let _ = prender(la[*i].pid, true, None); } return false }
+                if r.is_empty() { return !l.is_empty() || p.inteiro.load(Relaxed) }
+                p.inteiro.store(false, Relaxed);
+                PRESOS.lock().unwrap().retain(|n| *n != p.x);
+                std::thread::sleep(std::time::Duration::from_millis(30));             // copies of it drop their gain first
+                let foi = a.levar(&r.iter().map(|i| &aqui[*i]).collect::<Vec<_>>());
+                log(format!("saída muda: {} {}", p.x, if foi { "foi" } else { "não foi, fica como estava" }));
+                if !foi { self.ficam.insert(p.x.clone()); }
+                foi
+            });
+            p.inteiro.store(ok, Relaxed);
+            if ok { la_fora.insert(*pid); }
+        }
+        for s in &la { s.soltar(); }
         for s in &aqui {
             let e = s.estado();
-            if prontos.iter().any(|p| *p == s.pid || descende(&pais, s.pid, *p)) { if e == Canais::Normal { s.por(K); mudou = true } if !nomes.contains(&s.x) { nomes.push(s.x.clone()) } }
+            if prontos.iter().any(|p| *p == s.pid || descende(&pais, s.pid, *p)) { if e == Canais::Normal { s.por(K); mudou = true } if !la_fora.iter().any(|p| *p == s.pid || descende(&pais, s.pid, *p)) && !nomes.contains(&s.x) { nomes.push(s.x.clone()) } }
             else if e == Canais::Preso { s.por(1.); mudou = true }
         }
         *PRESOS.lock().unwrap() = nomes;

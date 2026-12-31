@@ -17,8 +17,10 @@ pub struct Inicio {
 
 /// Why the cable cannot be used.
 pub fn motivo(s: &motor::Situacao) -> &'static str {
-    match s.cabo.as_ref().map(|c| c.estado) { Some(Estado::Desativado) => "O cabo está desligado no Windows", Some(Estado::Servico) => "O som do Windows não respondeu", _ => "Falta um cabo virtual" }
+    match s.cabo.as_ref().map(|c| c.estado) { Some(Estado::Desativado) => "O cabo está desligado no Windows", Some(Estado::Servico) => "O som do Windows não respondeu", _ => "Nenhum aparelho de som" }
 }
+/// Why there is no clean mic, and the two ways to have it.
+pub const SEM_MIC: &str = "Para limpar a voz, a placa de som do PC precisa ter Mixagem estéreo e nada plugado nela. Se não tiver, só com o Virtual Audio Cable pago.";
 pub fn sem_som(s: &motor::Situacao) -> bool { s.saida.is_none() && s.cabo.as_ref().is_some_and(|c| c.estado != Estado::Achou) }
 fn num1(v: f64) -> String { let r = (v * 10.).round() / 10.; if r == 0. { "0".into() } else { r.to_string().replace('.', ",") } }
 
@@ -39,7 +41,7 @@ impl Inicio {
     fn mic(&self) -> bool { self.ui.upgrade().is_some_and(|ui| { let n = ui.global::<Nav>(); n.get_ini() == 1 || n.get_tela() == "ruido" }) }
     fn chave(&self) {
         let (mic, s) = (self.mic(), motor::situacao());
-        if mic && s.sem_cabo_mic && s.mic.is_none() { return app(|a| a.recado_por(s.erro_mic.as_deref().unwrap_or("Falta um cabo virtual para o microfone"), 5000)) }
+        if mic && s.sem_cabo_mic && s.mic.is_none() { return app(|a| a.recado_por(s.erro_mic.as_deref().unwrap_or(SEM_MIC), 5000)) }
         if !mic && sem_som(&s) { return app(|a| a.recado_por(&motivo(&s), 5000)) }
         let k = if mic { "ruido" } else { "som71" };
         salvar_em("ligado", k, !sim(&estado("ligado")[k], true));
@@ -82,13 +84,13 @@ impl Inicio {
             etiqueta = if lig { "Sua voz" } else { "Microfone" };
             aparelho = nome_de(s.mic.clone().or_else(|| padrao(false)), "Seu microfone");
             erro = s.erro_mic.is_some() && !lig && !falta;
-            sub = if self.espera.get() { "Ligando…" } else if falta { "Falta um cabo virtual para o microfone" } else if erro { "O microfone não ligou" } else if lig { "Limpando a sua voz para as chamadas e jogos" } else { "Desligado: os programas ouvem o seu microfone direto, sem limpeza" }.to_string();
+            sub = if self.espera.get() { "Ligando…" } else if falta { "A limpeza não funciona neste PC. O microfone segue normal" } else if erro { "O microfone não ligou" } else if lig { "Limpando a sua voz para as chamadas e jogos" } else { "Desligado: os programas ouvem o seu microfone direto, sem limpeza" }.to_string();
             if falta { botao = "Ver o que fazer" } else if !lig { botao = "Ligar o microfone"; ic = 2 }
         } else {
             let (lig, sem) = (s.saida.is_some(), sem_som(&s));
             let toca = self.tocando(&s);
             self.tocava.set(toca);
-            (nome, linha) = ("Som 3D", if motor::tela::em_uso() { "7.1 do jogo, pelo Windows Sonic" } else if s.sem71.is_none() { "Com caixas no alto e atrás de você" } else if motor::direto::sem_cabo() { "A partir do estéreo, sem cabo" } else { "Seu cabo só passa estéreo" });
+            (nome, linha) = ("Som 3D", if motor::tela::em_uso() { "7.1 do jogo, pelo Windows Sonic" } else if s.sem71.is_none() { "Com caixas no alto e atrás de você" } else if motor::direto::sem_cabo() { "Pronto para música, vídeo e jogos" } else { "Seu cabo só passa estéreo" });
             etiqueta = if self.comparar.get() { "Sem o FAH" } else if !lig { "Desligado" } else if toca { "Tocando agora" } else { "Pronto" };
             aparelho = nome_de(s.saida.clone().or_else(|| padrao(true)), "Seu fone");
             erro = s.erro_som.is_some() && !lig && !sem;

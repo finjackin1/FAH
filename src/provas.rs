@@ -1,5 +1,5 @@
 //! Checks of the screens: "--testar" (real clicks), "--medir", sample spectrum and "--fotos <folder>" (raw RGBA photos of the screens, to compare with the current FAH).
-use crate::{Aq, Editor, Eq, Janela, Mix, Nav, Pd};
+use crate::{Aq, Editor, Eq, Gui, Janela, Mix, Nav, Pd};
 use slint::platform::{PointerEventButton as Bt, WindowEvent as W};
 use slint::{ComponentHandle, LogicalPosition, Model, RenderingState, Timer, TimerMode};
 use std::{cell::{Cell, RefCell}, collections::VecDeque, time::{Duration, Instant}};
@@ -25,17 +25,19 @@ pub fn fotografa(ui: &Janela, pasta: String) -> Timer {
             6 => { foto("mixer-prog"); ui.global::<Mix>().set_pop_x(384.); ui.global::<Mix>().set_pop_y(400.); ui.global::<Mix>().invoke_abre("caixa".into(), "som:tv".into(), "".into(), 0) }
             7 => { foto("mixer-caixa"); ui.global::<Mix>().set_pop_d(152.); ui.global::<Mix>().set_pop_y(330.); ui.global::<Mix>().invoke_abre("fmt".into(), "som:caixa".into(), "".into(), 0) }
             8 => { foto("mixer-info"); ui.global::<Mix>().set_pop_d(1240.); ui.global::<Mix>().set_pop_y(74.); ui.global::<Mix>().invoke_abre("ouvir".into(), "som:".into(), "".into(), 0) }
-            9 => { foto("mixer-ouvir"); ir("config") }
-            10 => { foto("config"); ir("ruido") }
-            11 => { foto("ruido"); ir("inicio"); crate::app::app(|a| a.cabo.abrir()) }
-            12 => { foto("cabo"); crate::app::app(|a| { a.cabo.esc(); a.ir("eq") }) }
-            13 => crate::app::app(|a| { a.abrir_predefs(); a.predefs.escolher("Meu fone") }),
-            15 => { foto("predef-dono"); ui.global::<crate::Pd>().set_menu_d(1140.); ui.global::<crate::Pd>().set_menu_y(166.); ui.global::<crate::Pd>().invoke_acao("menu".into(), "".into()) }
-            16 => { foto("predef-menu"); ui.global::<crate::Pd>().invoke_acao("fora".into(), "".into()); let _ = ui.window().dispatch_event_with_result(W::PointerScrolled { position: LogicalPosition::new(800., 500.), delta_x: 0., delta_y: -900. }); }
-            17 => { foto("predef-baixo"); ui.global::<crate::Pd>().invoke_acao("aba".into(), "1".into()) }
-            14 | 18 | 19 | 21 => {}
-            20 => { foto("autoeq"); ui.global::<crate::Aq>().invoke_acao("modo".into(), "0".into()); ui.global::<crate::Aq>().set_busca("hd 600".into()); ui.global::<crate::Aq>().invoke_buscou() }
-            22 => { foto("autoeq-grafica"); ui.global::<crate::Pd>().invoke_acao("fechar".into(), "".into()); let _ = slint::quit_event_loop(); }
+            9 => { foto("mixer-ouvir"); ui.global::<Mix>().set_pop_x(26.); ui.global::<Mix>().set_pop_d(166.); ui.global::<Mix>().set_pop_y(164.); ui.global::<Mix>().invoke_abre("nome".into(), "som:fone".into(), "".into(), 0) }
+            10 => { foto("mixer-nome"); ir("config") }
+            11 => { foto("config"); ir("ruido") }
+            12 => { foto("ruido"); ir("inicio"); crate::app::app(|a| a.cabo.abrir()) }
+            13 => { foto("cabo"); crate::app::app(|a| { a.cabo.esc(); a.ir("eq") }) }
+            14 => crate::app::app(|a| { a.abrir_predefs(); a.predefs.escolher("Meu fone") }),
+            16 => { foto("predef-dono"); ui.global::<crate::Pd>().set_menu_d(1140.); ui.global::<crate::Pd>().set_menu_y(166.); ui.global::<crate::Pd>().invoke_acao("menu".into(), "".into()) }
+            17 => { foto("predef-menu"); ui.global::<crate::Pd>().invoke_acao("fora".into(), "".into()); let _ = ui.window().dispatch_event_with_result(W::PointerScrolled { position: LogicalPosition::new(800., 500.), delta_x: 0., delta_y: -900. }); }
+            18 => { foto("predef-baixo"); ui.global::<crate::Pd>().invoke_acao("aba".into(), "1".into()) }
+            15 | 19 | 20 | 22 => {}
+            21 => { foto("autoeq"); ui.global::<crate::Aq>().invoke_acao("modo".into(), "0".into()); ui.global::<crate::Aq>().set_busca("hd 600".into()); ui.global::<crate::Aq>().invoke_buscou() }
+            23 => { foto("autoeq-grafica"); ui.global::<crate::Pd>().invoke_acao("fechar".into(), "".into()); crate::app::app(|a| a.guia.abrir(a)) }
+            n @ 24..=37 => if n % 2 == 1 { let i = (n - 25) / 2; foto(&format!("guia{i}")); if i < 6 { ui.global::<Gui>().invoke_vai(i as i32 + 1) } else { let _ = slint::quit_event_loop(); } },
             _ => {}
         }
     });
@@ -170,7 +172,17 @@ pub fn testa(ui: &Janela) -> Timer {
     espera!(4); confere!("e de volta para a fila", |ui| nomes(ui, 0) == 0 && ui.global::<Mix>().get_toca().row_count() == 3);
     clica!(334., 536., Bt::Right); confere!("volume do programa abre", |ui| !ui.global::<Mix>().get_pop().is_empty());
     clica!(700., 440., Bt::Left); confere!("clique fora fecha", |ui| ui.global::<Mix>().get_pop().is_empty());
+    clica!(570., 136., Bt::Left); espera!(3); confere!("clique no nome abre a troca", |ui| ui.global::<Mix>().get_pop() == "nome");
+    for c in ["c", "3", " ", "z"] { tecla!(c); } espera!(3); confere!("letras vao para o nome, nao para os atalhos", |ui| ui.global::<Mix>().get_pop() == "nome" && ui.global::<Nav>().get_tela() == "mixer");
+    tecla!(slint::platform::Key::Return); espera!(3); confere!("nome novo no aparelho", |ui| ui.global::<Mix>().get_pop().is_empty() && ui.global::<Mix>().get_som_p().row_data(0).unwrap().n == "c3 z");
+    clica!(570., 136., Bt::Left); espera!(3); tecla!("x"); tecla!(slint::platform::Key::Escape); espera!(3); confere!("Esc deixa o nome como estava", |ui| ui.global::<Mix>().get_pop().is_empty() && ui.global::<Mix>().get_som_p().row_data(0).unwrap().n == "c3 z" && ui.global::<Nav>().get_tela() == "mixer");
     clica!(96., 146., Bt::Left); confere!("tornar padrao", |ui| ui.global::<Mix>().get_som_p().row_data(0).unwrap().n == "Caixas de som");
+    // tips: gone with the mouse, even when it leaves before they show
+    clica!(700., 440., Bt::Left); espera!(3); ev!(W::PointerMoved { position: em(1223., 20.) }); espera!(3); ev!(W::PointerMoved { position: em(640., 560.) }); espera!(32);
+    confere!("balao nao aparece depois que o mouse sai", |ui| ui.global::<crate::Dica>().get_texto().is_empty());
+    ev!(W::PointerMoved { position: em(1223., 20.) }); espera!(32); confere!("balao aparece e fica", |ui| ui.global::<crate::Dica>().get_texto().starts_with("MAXIMIZAR"));
+    if std::env::var("FAH_VER").is_ok() { p.push_back(Box::new(|ui| { let b = ui.window().take_snapshot().unwrap(); let _ = std::fs::write(format!("{}/balao_{}x{}.rgba", std::env::var("FAH_VER").unwrap(), b.width(), b.height()), b.as_bytes()); })) }
+    ev!(W::PointerMoved { position: em(640., 560.) }); espera!(2); confere!("e some com o mouse", |ui| ui.global::<crate::Dica>().get_texto().is_empty());
     // presets window
     fn pd(ui: &Janela) -> Pd<'_> { ui.global::<Pd>() }
     fn aq(ui: &Janela) -> Aq<'_> { ui.global::<Aq>() }
@@ -196,6 +208,24 @@ pub fn testa(ui: &Janela) -> Timer {
     clica!(1106., 678., Bt::Left); espera!(3); confere!("Aplicar EQ", |ui| eq2()["autoeq"]["nome"] == "Sennheiser HD 600" && aq(ui).get_uso() && !aq(ui).get_pode());
     clica!(393., 678., Bt::Left); espera!(3); clica!(1090., 678., Bt::Left); espera!(3); confere!("Remover EQ", |_ui| eq2()["autoeq"].is_null());
     tecla!(slint::platform::Key::Escape); espera!(4); confere!("Esc fecha", |ui| !pd(ui).get_aberta());
+    // tour: from Ajustes and F1, every step, leaving in the middle, nothing behind reacts
+    fn gui(ui: &Janela) -> Gui<'_> { ui.global::<Gui>() }
+    fn em_tela(ui: &Janela) -> (String, i32, i32) { let n = ui.global::<Nav>(); (n.get_tela().into(), n.get_ini(), n.get_eqs()) }
+    fn visto() -> serde_json::Value { fah::base::estado("guia") }
+    confere!("passeio nao abre sozinho nos testes", |ui| !gui(ui).get_aberto() && visto().is_null());
+    p.push_back(Box::new(|_| crate::app::app(|a| a.ir("config")))); espera!(18);
+    clica!(230., 409., Bt::Left); espera!(16); confere!("botao de Ajustes abre o passeio", |ui| gui(ui).get_aberto() && gui(ui).get_passo() == 0 && em_tela(ui).0 == "inicio");
+    clica!(700., 685., Bt::Left); confere!("aba atras do passeio nao reage", |ui| em_tela(ui).0 == "inicio" && gui(ui).get_passo() == 0);
+    clica!(800., 470., Bt::Left); espera!(18); confere!("Ver o passeio vai ao Som 3D", |ui| gui(ui).get_passo() == 1 && em_tela(ui).0 == "inicio" && em_tela(ui).1 == 0);
+    clica!(460., 685., Bt::Left); espera!(18); confere!("clique na aba acesa avanca para o microfone", |ui| gui(ui).get_passo() == 2 && em_tela(ui).1 == 1);
+    tecla!(slint::platform::Key::RightArrow); espera!(18); confere!("seta vai ao Equalizador", |ui| gui(ui).get_passo() == 3 && em_tela(ui).0 == "eq" && em_tela(ui).2 == 0);
+    tecla!(slint::platform::Key::RightArrow); espera!(18); confere!("depois o Mixer", |ui| em_tela(ui).0 == "mixer");
+    tecla!("3"); tecla!(slint::platform::Key::LeftArrow); espera!(18); confere!("seta volta um passo", |ui| gui(ui).get_passo() == 3 && em_tela(ui).0 == "eq");
+    tecla!(slint::platform::Key::Escape); espera!(20); confere!("Esc pula, guarda e volta para Ajustes", |ui| !gui(ui).get_aberto() && visto() == "2.0" && em_tela(ui) == ("config".into(), 0, 0));
+    p.push_back(Box::new(|_| crate::app::app(|a| a.ir("mixer")))); espera!(18);
+    tecla!(slint::platform::Key::F1); espera!(16); confere!("F1 abre o passeio", |ui| gui(ui).get_aberto());
+    for _ in 0..7 { tecla!(slint::platform::Key::Return); espera!(3); } espera!(24); confere!("ate o fim, rapido, volta para o Mixer", |ui| !gui(ui).get_aberto() && em_tela(ui) == ("mixer".into(), 0, 0) && ui.global::<Nav>().get_sai().is_empty() && !ui.global::<Nav>().get_vira());
+    tecla!(slint::platform::Key::F1); espera!(16); clica!(445., 470., Bt::Left); espera!(20); confere!("Agora nao fecha", |ui| !gui(ui).get_aberto() && em_tela(ui).0 == "mixer");
     p.push_back(Box::new(|_| { let _ = slint::quit_event_loop(); }));
     let (t, u, p) = (Timer::default(), ui.as_weak(), RefCell::new(p));
     t.start(TimerMode::Repeated, Duration::from_millis(25), move || { let f = p.borrow_mut().pop_front(); if let (Some(f), Some(ui)) = (f, u.upgrade()) { f(&ui) } });

@@ -8,14 +8,20 @@ pub fn raiz() -> PathBuf { exe().parent().map(Path::to_path_buf).unwrap_or_defau
 /// Built program in its folder (not a run from target\): only this one touches "start with Windows" and updates.
 pub fn instalado() -> bool { !raiz().components().any(|c| c.as_os_str() == "target") }
 
-/// usuario\ beside the exe; when that is read-only (Program Files), %LOCALAPPDATA%\FAH-rust.
+/// usuario\ beside the exe; when that is read-only (Program Files), %LOCALAPPDATA%\FAH, as in the C# FAH (1.x); the ones
+/// before 2.0 in Rust used \FAH-rust: who has settings there stays there.
 static USUARIO: LazyLock<PathBuf> = LazyLock::new(|| {
     if let Some(p) = std::env::var_os("FAH_USUARIO") { return p.into() }                    // tests
     let u = raiz().join("usuario");
+    // up to 1.1 the settings sat loose beside the exe
+    let (solta, nova) = (raiz().join("config").join("estado.json"), u.join("config").join("estado.json"));
+    if solta.exists() && !nova.exists() { let _ = fs::create_dir_all(u.join("config")).and_then(|_| fs::copy(&solta, &nova)); }
     let prova = u.join("config").join(".escrita");
     if fs::create_dir_all(u.join("config")).and_then(|_| fs::write(&prova, "")).is_ok() { let _ = fs::remove_file(prova); return u }
     if u.join("config").join("estado.json").exists() { return u }                            // saved settings are here: never hide them
-    PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("FAH-rust")
+    let l = PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default());
+    let velha = l.join("FAH-rust");
+    if velha.join("config").join("estado.json").exists() { velha } else { l.join("FAH") }
 });
 pub fn pasta(nome: &str) -> PathBuf { let p = USUARIO.join(nome); let _ = fs::create_dir_all(&p); p }
 pub fn dados(arq: &str) -> PathBuf { pasta("dados").join(arq) }

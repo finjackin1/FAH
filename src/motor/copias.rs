@@ -24,6 +24,8 @@ pub fn por_vol(ap: &str, x: &str, v: Vol) {
     drop(m);
     MESA.fazer(|_| {});                                    // holds or frees the program's volume now
 }
+/// A device got another name.
+pub fn renomear(a: &str, b: &str) { let mut m = VOLS.lock().unwrap(); *m = std::mem::take(&mut *m).into_iter().map(|(k, v)| (match k.rsplit_once('|') { Some((ap, x)) if ap == a => chave(b, x), _ => k }, v)).collect() }
 fn proprias_de(x: Option<&str>) -> bool { let (m, v) = (VOLS.lock().unwrap(), VIVAS.lock().unwrap()); v.iter().any(|k| m.get(k).is_some_and(Vol::proprio) && x.is_none_or(|x| k.rsplit_once('|').is_some_and(|k| k.1.eq_ignore_ascii_case(x)))) }
 /// Some live copy has its own audible volume.
 pub fn proprias() -> bool { proprias_de(None) }

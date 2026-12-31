@@ -1,8 +1,6 @@
-# FAH em Rust
+# FAH
 
-Equalizador, Som 3D para fone e microfone limpo para todo o som do Windows. É o [FAH](https://github.com/finjackin1/FAH) reescrito inteiro em Rust, motor e telas, num programa só.
-
-> **Atenção:** este texto fala do código atual. A versão 0.1.1, em Releases, ainda não tem o modo sem cabo. Ele vem na próxima; até lá, dá para [compilar](#como-compilar).
+Equalizador, Som 3D para fone e microfone limpo para todo o som do Windows. Um programa só, feito em Rust: abriu, usou, sem precisar de cabo virtual.
 
 O FAH funciona de dois jeitos e escolhe sozinho:
 
@@ -15,7 +13,7 @@ O FAH funciona de dois jeitos e escolhe sozinho:
 | Equalizador e Som 3D | Sim | Sim |
 | 7.1 dos jogos | Em jogos que aceitam, se o PC tiver outra saída de som sem uso. O 3D é o do Windows Sonic | Sim, com o Som 3D do FAH |
 | Microfone limpo | Sim, se a placa de som tiver Mixagem estéreo e nada plugado nela | Sim |
-| Gravar ou transmitir só o som de um programa (OBS, tela do Discord) | Sai quase mudo | Sim |
+| Gravar ou transmitir só o som de um programa (OBS, tela do Discord) | Sim, se o PC tiver outra saída de som sem uso. Sai o som original, sem efeitos | Sim |
 | Sons protegidos | Tocam sem efeitos | Sim |
 
 Nos dois jeitos, as chamadas (Discord, Teams e outros) tocam direto na sua saída, sem efeitos.
@@ -36,7 +34,7 @@ Quando o microfone limpo não dá, o seu microfone continua funcionando normal, 
 
 Num PC só, com Windows 11 (versão 24H2), sem cabo:
 
-- Caixa Bluetooth, caixa USB e monitores com som por HDMI / DisplayPort.
+- Caixa Bluetooth, caixa USB, DAC USB (CX31993) e monitores com som por HDMI / DisplayPort.
 - Música e vídeo no navegador, com o volume do Windows de 2% a 100%.
 - Trocar de aparelho com o som tocando, e um aparelho sumir no meio.
 - Microfone USB saindo limpo pela Mixagem estéreo de uma placa Realtek.
@@ -47,20 +45,22 @@ Num PC só, com Windows 11 (versão 24H2), sem cabo:
 
 - Jogos de verdade em 7.1, com ou sem anticheat.
 - Chamada de verdade no Discord ou no Teams.
+- OBS, Discord, Medal, Game Bar, NVIDIA e AMD gravando de verdade. O jeito de gravar um programa só foi testado com um gravador de teste.
 - DAC ou amplificador USB em 384 kHz / 32 bits.
 - Virtual Audio Cable pago com esta versão.
 - Windows 10, placas de som que não sejam Realtek e dias seguidos aberto.
 
 ### Onde pode dar problema
 
-- **OBS e tela do Discord:** gravar ou transmitir só o som de um programa sai quase mudo. Grave a saída inteira ou use o cabo pago.
+- **Gravar só o som de um programa** (OBS, Discord, Medal, Game Bar): com um gravador desses aberto, o FAH toca os programas mudos em outra saída sem uso, e o gravador pega o som original deles, sem os efeitos. Se o PC só tiver uma saída, esse som sai quase mudo: grave o PC inteiro ou, no OBS, escolha o FAH na captura de áudio.
+- **Gravar o PC inteiro durante um jogo em 7.1 sem cabo:** a gravação pode sair baixa, porque segue o volume do Windows.
 - **Sons protegidos:** o Windows não deixa o FAH tratar alguns programas. Eles tocam direto, sem efeitos, e o FAH avisa.
 - **Jogo aberto antes do FAH:** fica em estéreo até você fechar e abrir o jogo.
 - **7.1 sem cabo:** o 3D é o do Windows Sonic, que soa diferente do 3D do FAH.
 - **Algo plugado na placa de som interna:** o microfone limpo sem cabo para, e o microfone volta a passar direto.
 - **Atraso:** o som tratado chega um pouco depois do original. Em jogo de ritmo pode dar para notar.
 
-Achou outro problema? Abra uma [issue](https://github.com/finjackin1/FAH-rust/issues) contando o aparelho, o programa e o que aconteceu.
+Achou outro problema? Abra uma [issue](https://github.com/finjackin1/FAH/issues) contando o aparelho, o programa e o que aconteceu.
 
 ## O que ele faz
 
@@ -68,22 +68,26 @@ Achou outro problema? Abra uma [issue](https://github.com/finjackin1/FAH-rust/is
 - **AutoEQ:** correções medidas para milhares de fones, a partir do projeto [AutoEq](https://github.com/jaakkopasanen/AutoEq).
 - **Som 3D para fone:** coloca os canais que os jogos mandam (até 7.1) em volta de você, com medições de cabeça do SADIE II. Música e vídeo tocam inteiros em cada caixa virtual.
 - **Microfone:** cancelamento de ruído com IA (DPDFNet), detecção de voz (Silero VAD), corte de tosse e espirro (rede própria, treinada para o FAH) e volume da voz acertado sozinho (AGC2 do WebRTC). O cancelamento descansa quando nenhum programa usa o microfone.
-- **Mixer:** volume por programa e por aparelho, programa preso a um aparelho, cópia do som para outra saída e envio do som de um programa para o microfone.
+- **Mixer:** volume por programa e por aparelho, programa preso a um aparelho, cópia do som para outra saída e envio do som de um programa para o microfone. Clique no nome de um aparelho para mudar o nome dele, no FAH e no Windows.
+- **Barra de tarefas:** com o FAH aberto, a rodinha do mouse sobre o ícone de um programa que está tocando muda o volume dele. Dá para desligar em Ajustes.
 - **Predefinições e atalhos** de teclado.
+- **Passeio de boas-vindas:** na primeira vez, o FAH mostra o que cada aba faz. Dá para pular e para abrir de novo em Ajustes ou com F1.
 
-## O que muda em relação ao FAH original
+## O que mudou da 1.4 para a 2.0
 
-- Um `FAH.exe` só, sem .NET e sem WebView2.
-- Não tem: alterar a voz, abaixar o resto, Estéreo+, "Só a minha voz" e a tela de backup.
-- Os ajustes ficam numa pasta própria. Só um dos dois FAH abre por vez.
+O FAH foi reescrito inteiro em Rust. O da 1.4, em C#, continua no histórico e em [Releases](https://github.com/finjackin1/FAH/releases/tag/v1.4.3).
+
+- Não precisa mais de cabo virtual, nem do .NET, nem do WebView2.
+- Não tem mais: alterar a voz, abaixar o resto, Estéreo+, "Só a minha voz" e a tela de backup.
+- Os seus ajustes e predefinições continuam. Quem atualizou por dentro do FAH pode apagar as pastas `modulos` e `ui`, que sobraram da 1.4.
 
 ## Como usar
 
-1. Baixe `FAH-win-x64.zip` em [Releases](https://github.com/finjackin1/FAH-rust/releases).
+1. Baixe `FAH-win-x64.zip` em [Releases](https://github.com/finjackin1/FAH/releases).
 2. Extraia a pasta onde quiser e abra `FAH.exe`. Não precisa instalar. O Windows pode alertar na primeira vez porque o programa não tem assinatura digital.
 3. Pronto: o FAH procura os aparelhos, liga os que vai usar e desliga os mesmos ao fechar. Ele não instala cabos. Se achar o Virtual Audio Cable pago, usa sozinho. Os outros cabos não passam 7.1, então o som continua sem cabo; eles só servem para o microfone, quando a placa de som não dá conta.
 
-Em uma pasta sem permissão de escrita, como `Arquivos de Programas`, os ajustes ficam em `%LOCALAPPDATA%\FAH-rust`. Nas outras, ficam na pasta `usuario`, ao lado do programa.
+Em uma pasta sem permissão de escrita, como `Arquivos de Programas`, os ajustes ficam em `%LOCALAPPDATA%\FAH`. Nas outras, ficam na pasta `usuario`, ao lado do programa.
 
 ## Requisitos
 
