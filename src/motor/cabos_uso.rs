@@ -1,6 +1,6 @@
 //! FAH turns on only the cable sides it uses and turns the same ones off again: on exit, after a crash (guardian), or when a side is
 //! switched off. A cable that was already on before FAH is never touched; one still being the Windows default never goes off.
-use super::{ENCERRANDO, Motor, aparelhos::{LIGADO, abrir, e_padrao, visivel}, cabos::{self, Achado, Cabo, Estado}, mudar, simulando, surround};
+use super::{ENCERRANDO, Motor, aparelhos::{DESLIGADO, LIGADO, Ponta, abrir, definir_papel, e_padrao, listar, padrao_papel, reais, visivel}, cabos::{self, Achado, Cabo, Estado}, direto, mudar, simulando, surround, tela};
 use crate::base::{self, log};
 use serde_json::json;
 use std::{sync::atomic::Ordering::Relaxed, time::Duration};
@@ -30,30 +30,71 @@ impl Motor {
         self.ligados.extend(a.ids.iter().cloned());
         gravar(self.ligados.iter().cloned().collect());                       // written first: a crash still gets them off
         if a.ids.iter().all(|id| visivel(id, true).inspect_err(|e| log(format!("cabo não ligou: {e}"))).is_ok()) {
-            for _ in 0..6 { pausa(250); let b = detectar(); if let Some(c) = &b.cabo && b.desligados.is_empty() { log(format!("cabo ligado para usar: {}", c.tocar.nome)); return b } }
+            for _ in 0..6 { pausa(250); let b = detectar(); if let Some(c) = &b.cabo && b.desligados.is_empty() { log(format!("ligado para usar: {}", if c.placa() { &c.captar.nome } else { &c.tocar.nome })); return b } }
         }
         self.recusados.insert(k);
         a
     }
     /// Cable check of the sound side.
     pub fn conferir_cabo(&mut self) -> Achado {
-        let a = self.ligar_par(cabos::detectar(), cabos::detectar);
+        let a = if direto::escolhido() && !tela::em_uso() { Achado::default() } else { self.ligar_par(cabos::detectar(), cabos::detectar) };
+        if tela::em_uso() && a.estado != Estado::Servico && !a.cabo.as_ref().is_some_and(Cabo::tela) { tela::soltar() }          // the monitor is gone
+        // no cable, or one Windows does not let FAH turn on: the sound goes without it
+        if a.estado != Estado::Servico { direto::SOZINHO.store(!simulando() && a.estado != Estado::Achou, Relaxed) }
+        if direto::sem_cabo() {
+            let a = Achado { estado: Estado::Achou, marca: Some(direto::MARCA), ..Default::default() };
+            self.cabo = None;
+            mudar(|s| { s.sem71 = Some("Sem cabo, o som é estéreo e o Som 3D parte dele. O 7.1 liga sozinho em jogos que mandam 7.1, se o PC tiver outra saída de som sem uso.".into()); s.cabo = Some(a.clone()) });
+            return a
+        }
         let nome = |c: &Option<Cabo>| c.as_ref().map(|c| c.tocar.nome.clone());
         if nome(&a.cabo) != nome(&self.cabo) || a.cabo.is_none() { log(format!("cabo: {:?} {}", a.estado, nome(&a.cabo).unwrap_or_default())) }
         self.cabo = a.cabo.clone();
-        if a.estado == Estado::Achou { self.instalou = false }
-        mudar(|s| { if a.estado == Estado::Achou { s.reiniciar = false; s.instala_erro = None } s.cabo = Some(a.clone()) });
-        if a.estado == Estado::Falta && !self.instalou { self.instalou = true; super::instala::som() }       // once until a cable shows up
+        mudar(|s| { s.cabo = Some(a.clone()); if tela::em_uso() { s.sem71 = None } });
         a
     }
     pub fn achar_cabo_mic(&mut self) -> Option<Cabo> {
         let som = self.cabo.clone();
-        let s = som.clone();
-        let a = self.ligar_par(cabos::detectar_mic(som.as_ref()), move || cabos::detectar_mic(s.as_ref()));
-        let ok = a.cabo.is_some();
-        mudar(|s| { s.pode_lite = a.pode_lite && som.is_some(); s.sem_cabo_mic = !ok });
-        a.cabo
+        // one that Windows does not turn on gives way to the next
+        let mut cabo = None;
+        for _ in 0..3 {
+            let (s, r) = (som.clone(), self.recusados.clone());
+            let a = self.ligar_par(cabos::detectar_mic(som.as_ref(), &r), move || cabos::detectar_mic(s.as_ref(), &r));
+            cabo = a.cabo;
+            if cabo.is_some() || a.ids.is_empty() { break }
+        }
+        let ok = cabo.is_some();
+        mudar(|s| s.sem_cabo_mic = !ok);
+        cabo
     }
+    /// Real devices of one side; with none on, the one used last (or any) that is disabled in Windows is turned on.
+    pub fn acordar_reais(&mut self, saida: bool) -> Vec<Ponta> {
+        let l = reais(saida).unwrap_or_default();
+        if !l.is_empty() || simulando() { return l }
+        let hist = base::textos(&base::estado(if saida { "saidaHist" } else { "micHist" }));
+        let mut off: Vec<Ponta> = listar(saida, DESLIGADO).unwrap_or_default().into_iter().filter(|p| !p.cabo() && !super::placa::mixagem(p) && !self.recusados.contains(&p.id)).collect();
+        off.sort_by_key(|p| hist.iter().position(|n| *n == p.nome).unwrap_or(usize::MAX));
+        for p in off {
+            self.ligados.insert(p.id.clone());
+            gravar(self.ligados.iter().cloned().collect());
+            if visivel(&p.id, true).is_ok() { for _ in 0..6 { pausa(250); let l = reais(saida).unwrap_or_default(); if !l.is_empty() { log(format!("aparelho ligado para usar: {}", p.nome)); return l } } }
+            self.recusados.insert(p.id);
+        }
+        vec![]
+    }
+    /// Turns on an output for FAH's own use. Windows may jump to it: each role stays where it was.
+    pub fn acordar_saida(&mut self, p: &Ponta) -> bool {
+        let antes: Vec<_> = (0..3).map(|i| padrao_papel(true, i)).collect();
+        self.ligados.insert(p.id.clone());
+        gravar(self.ligados.iter().cloned().collect());
+        if visivel(&p.id, true).is_err() { return false }
+        let ok = (0..8).any(|_| { pausa(250); ativo(&p.id) });
+        for (i, a) in antes.iter().enumerate() { if let Some(a) = a && padrao_papel(true, i as i32).as_ref() != Some(a) { let _ = definir_papel(a, true, i as i32); } }
+        if ok { log(format!("aparelho ligado para usar: {}", p.nome)) }
+        ok
+    }
+    /// Off again now, not only on exit.
+    pub fn desligar_lado(&mut self, id: &str) { if self.ligados.contains(id) && desligar(id) { self.ligados.remove(id); gravar(self.ligados.iter().cloned().collect()) } }
     pub fn estacionar(&mut self, lado: &'static str, c: Option<Cabo>) {
         let Some(c) = c.filter(|c| !c.loopback) else { return };
         if ENCERRANDO.load(Relaxed) || simulando() { return }

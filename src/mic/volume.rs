@@ -1,7 +1,7 @@
 //! Voice volume and safety limiter = port of WebRTC AGC2 (BSD-3-Clause, Copyright (c) The WebRTC project authors, modules/audio_processing/agc2).
 //! Every constant is the WebRTC one. Frames of 10 ms in the 16-bit scale, as WebRTC does; speech probability comes from Silero.
 use super::ferramentas::Quadros;
-use crate::util::db_f;
+use crate::util::{db_f, rampa};
 
 const Q: usize = 480;
 const SUBS: usize = 20;
@@ -135,15 +135,15 @@ impl Interno {
 }
 
 #[derive(Default)]
-pub struct Nivelador { q: Quadros, i: Option<Box<Interno>> }
+pub struct Nivelador { q: Quadros, i: Option<Box<Interno>>, /** blended in and out: the gain can be +30 dB */ g: f32, enche: usize }
 impl Nivelador {
     /// dB it is adding now
     pub fn ganho(&self) -> f32 { self.i.as_ref().map_or(0., |i| i.ganho_db + i.vol_db()) }
     pub fn processar(&mut self, m: &mut [f32], ligado: bool, prob: f32, lim: f32) {
-        if !ligado { self.i = None; return }
-        if self.i.is_none() { self.q.zerar() }
+        if !ligado && self.g <= 0. { self.i = None; return }
+        if self.i.is_none() { self.q.zerar(); self.enche = Q }
         let i = self.i.get_or_insert_with(|| Box::new(Interno::novo()));
-        for x in m { *x = self.q.passar(*x, |f| i.quadro(f, prob, lim)) }
+        for x in m { let y = self.q.passar(*x, |f| i.quadro(f, prob, lim)); self.enche = self.enche.saturating_sub(1); let g = rampa(&mut self.g, ligado && self.enche == 0, 480.); *x = if g >= 1. { y } else { *x + (y - *x) * g } }
     }
 }
 

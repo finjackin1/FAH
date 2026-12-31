@@ -9,9 +9,11 @@ impl Default for Limitador {
 }
 
 impl Limitador {
+    /// Far over any sound: nothing is held, only the delay stays, so turning the limiter on or off does not click.
+    pub const LIVRE: f64 = 200.;
     /// teto = highest level allowed (dB); 0 = off.
     pub fn processar(&mut self, lr: &mut [f32], teto: f64) {
-        if teto >= 0. { return }
+        if teto == 0. { return }
         let teto = 10f64.powf(teto / 20.);
         for q in lr.chunks_exact_mut(2) {
             let p = self.n % D * 2;

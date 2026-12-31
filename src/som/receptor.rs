@@ -1,5 +1,5 @@
-//! Decoder of the 3D sound, like a home-theater receiver: 7 (7.1 without the LFE) or 2 channels in, 15 speakers out, one block late.
-//! 7.1 stays where the game put it, with a little of each pair's ambience sent up; stereo plays in every speaker, with the voice kept in front.
+//! Decoder of the 3D sound, like a home-theater receiver: 7 channels in (7.1 without the LFE), 15 speakers out, one block late.
+//! 7.1 stays where the game put it, with a little of each pair's ambience sent up. Plain stereo does not come here (caixas.rs).
 //! Speaker order: 0 L, 1 R, 2 C, 3 Lrs, 4 Rrs, 5 Ls, 6 Rs, 7 Lw, 8 Rw, 9 Ltf, 10 Rtf, 11 Ltm, 12 Rtm, 13 Ltr, 14 Rtr.
 use realfft::{ComplexToReal, RealFftPlanner, RealToComplex, num_complex::Complex64 as C64};
 use std::{f64::consts::FRAC_PI_2, sync::Arc};
@@ -9,17 +9,12 @@ pub const N: usize = 2 * B;
 pub const K: usize = B + 1;
 pub const CAIXAS: usize = 15;
 macro_rules! ordem { ($($n:ident = $v:expr),*) => { $(const $n: usize = $v;)* } }
-ordem!(L = 0, R = 1, C = 2, LRS = 3, RRS = 4, LS = 5, RS = 6, LW = 7, RW = 8, LTF = 9, RTF = 10, LTM = 11, RTM = 12, LTR = 13, RTR = 14);
+ordem!(L = 0, R = 1, LRS = 3, RRS = 4, LS = 5, RS = 6, LW = 7, RW = 8, LTF = 9, RTF = 10, LTM = 11, RTM = 12, LTR = 13, RTR = 14);
 /// Dolby home places (degrees: side, height)
 pub const LUGAR: [(f64, f64); CAIXAS] = [(-30., 0.), (30., 0.), (0., 0.), (-145., 0.), (145., 0.), (-100., 0.), (100., 0.), (-60., 0.), (60., 0.),
     (-35., 40.), (35., 40.), (-90., 55.), (90., 55.), (-145., 40.), (145., 40.)];
 /// The wide speaker's place between front (30) and side (100)
 const POS_LARGA: f64 = (60. - 30.) / (100. - 30.);
-/// Ambience routes of the stereo decoder and each one's delay in samples
-const ROTA: [(usize, usize); 6] = [(L, R), (LS, RS), (LRS, RRS), (LTF, RTF), (LTM, RTM), (LTR, RTR)];
-const ATRASO: [f64; 6] = [0., 120., 240., 72., 168., 240.];
-/// All-channel stereo: these copy their side, each with the delay of one route above
-const COPIA: [(usize, usize, usize); 6] = [(LW, RW, 3), (LS, RS, 1), (LRS, RRS, 2), (LTF, RTF, 3), (LTM, RTM, 4), (LTR, RTR, 5)];
 /// 7.1: a pair and where its ambience goes (speaker, share of the power)
 type Alto = &'static [(usize, f64)];
 const PARES: [(usize, usize, Alto, Alto); 3] = [(L, R, &[(LTF, 0.7), (LTM, 0.3)], &[(RTF, 0.7), (RTM, 0.3)]),
@@ -51,8 +46,8 @@ struct Lado { f: Vec<f64>, s: Vec<f64>, quieto: u32 }
 pub struct Receptor {
     fft: Fft, jan: Vec<f64>,
     hist: Vec<Vec<f64>>, s: Vec<Espectro>, o: Vec<Espectro>, sujo: [bool; CAIXAS], cauda: Vec<Bloco>,
-    est: Par, pares: Vec<Par>, lados: Vec<Lado>,
-    peso: Vec<f64>, fase: Vec<Espectro>, faixa: Vec<(usize, usize, f64)>,
+    pares: Vec<Par>, lados: Vec<Lado>,
+    peso: Vec<f64>, faixa: Vec<(usize, usize, f64)>,
     // smoothing work: running sums, results
     soma: Vec<f64>, somax: Espectro, sa: Vec<f64>, sb: Vec<f64>, sx: Espectro,
 }
@@ -64,10 +59,9 @@ impl Receptor {
         Self {
             fft: Fft::nova(), jan: (0..N).map(|i| (0.5 - 0.5 * (std::f64::consts::TAU * i as f64 / N as f64).cos()).sqrt()).collect(),
             hist: vec![vec![0.; N]; 7], s: z(7), o: z(CAIXAS), sujo: [false; CAIXAS], cauda: vec![[0.; B]; CAIXAS],
-            est: par.clone(), pares: vec![par; 3], lados: vec![Lado { f: vec![0.; K], s: vec![0.; K], quieto: 0 }; 2],
+            pares: vec![par; 3], lados: vec![Lado { f: vec![0.; K], s: vec![0.; K], quieto: 0 }; 2],
             // under 150 Hz nothing moves, full from 400 Hz
             peso: (0..K).map(|k| ((k as f64 * 48000. / N as f64 - 150.) / 250.).clamp(0., 1.)).collect(),
-            fase: ATRASO.iter().map(|a| (0..K).map(|k| C64::from_polar(1., -std::f64::consts::TAU * k as f64 * a / N as f64)).collect()).collect(),
             faixa: (0..K).map(|k| { let w = (k / 5).max(1); let (a, b) = (k.saturating_sub(w), (k + w).min(K - 1) + 1); (a, b, 1. / (b - a) as f64) }).collect(),
             soma: vec![0.; K + 1], somax: vec![C64::ZERO; K + 1], sa: vec![0.; K], sb: vec![0.; K], sx: vec![C64::ZERO; K],
         }
@@ -76,12 +70,12 @@ impl Receptor {
     pub fn limpar(&mut self) {
         for h in &mut self.hist { h.fill(0.) }
         for c in &mut self.cauda { c.fill(0.) }
-        for p in self.pares.iter_mut().chain([&mut self.est]) { p.a.fill(0.); p.b.fill(0.); p.x.fill(C64::ZERO); p.quieto = 0 }
+        for p in &mut self.pares { p.a.fill(0.); p.b.fill(0.); p.x.fill(C64::ZERO); p.quieto = 0 }
         for l in &mut self.lados { l.f.fill(0.); l.s.fill(0.); l.quieto = 0 }
     }
 
     /// x[0..7] = FL FR C BL BR SL SR in; x[0..15] = the speakers out.
-    pub fn bloco(&mut self, x: &mut [Bloco; CAIXAS], sete: bool) {
+    pub fn bloco(&mut self, x: &mut [Bloco; CAIXAS]) {
         for i in 0..7 {
             let h = &mut self.hist[i];
             h.copy_within(B.., 0); h[B..].copy_from_slice(&x[i]);
@@ -90,11 +84,9 @@ impl Receptor {
             self.fft.ida(&mut self.s[i]);
         }
         for (o, sujo) in self.o.iter_mut().zip(self.sujo) { if sujo { o.fill(C64::ZERO) } }
-        if sete {
-            for i in 0..7 { self.o[i].copy_from_slice(&self.s[i]) }
-            for p in 0..3 { self.ambiente(p) }
-            self.larga(0, L, LS, LW); self.larga(1, R, RS, RW);
-        } else { self.estereo() }
+        for i in 0..7 { self.o[i].copy_from_slice(&self.s[i]) }
+        for p in 0..3 { self.ambiente(p) }
+        self.larga(0, L, LS, LW); self.larga(1, R, RS, RW);
         for i in 0..CAIXAS {
             let (y, c) = (&mut x[i], &mut self.cauda[i]);
             self.sujo[i] = !vazio(&self.o[i]);
@@ -117,39 +109,6 @@ impl Receptor {
         let mut t = C64::ZERO;
         for (s, v) in self.somax[1..].iter_mut().zip(&p.x) { t += v; *s = t }
         for (p, &(a, b, inv)) in self.sx.iter_mut().zip(&self.faixa) { *p = (self.somax[b] - self.somax[a]) * inv }
-    }
-
-    /// Stereo in every speaker: what both sides share is steered to L / C / R, the ambience goes around, and the others copy their side
-    /// 4.4 dB lower and later, so the front wins.
-    fn estereo(&mut self) {
-        let mut p = std::mem::replace(&mut self.est, Par { a: vec![], b: vec![], x: vec![], quieto: 0 });
-        media(&mut p, &self.s[0], &self.s[1], false);
-        self.suavizar_par(&p);
-        self.est = p;
-        let parte = (1f64 / 6.).sqrt();
-        for k in 0..K {
-            let (l, r, pk) = (self.s[0][k], self.s[1][k], self.peso[k]);
-            let (pl, pr, x) = (self.sa[k] + 1e-30, self.sb[k] + 1e-30, self.sx[k]);
-            // smaller eigenvalue of the pair = the ambience each side carries
-            let amb = (0.5 * (pl + pr) - (0.25 * (pl - pr) * (pl - pr) + x.norm_sqr()).sqrt()).max(0.);
-            let (gl, gr) = ((amb / pl).min(1.).sqrt() * pk, (amb / pr).min(1.).sqrt() * pk);
-            let (dl, dr) = (l * (1. - gl * gl).sqrt(), r * (1. - gr * gr).sqrt());
-            let th = (0.5 * (2. * x.re).atan2(pl - pr)).clamp(0., FRAC_PI_2);
-            let (sn, cs) = th.sin_cos();
-            let (fonte, resto) = (dl * cs + dr * sn, dl * sn - dr * cs);
-            let q = th / FRAC_PI_2;
-            let (mut a, mut c, mut b) = if q <= 0.5 { let (s, c) = (q / 0.5 * FRAC_PI_2).sin_cos(); (c, s, 0.) } else { let (s, c) = ((q - 0.5) / 0.5 * FRAC_PI_2).sin_cos(); (0., c, s) };
-            let we = 1. - 0.9 * pk;
-            a = (1. - we) * a + we * cs; b = (1. - we) * b + we * sn; c *= 1. - we;
-            let n = (a * a + c * c + b * b).sqrt() + 1e-30;
-            self.o[L][k] = fonte * (a / n) + resto * sn;
-            self.o[R][k] = fonte * (b / n) - resto * cs;
-            self.o[C][k] = fonte * (c / n);
-            if gl <= 1e-6 && gr <= 1e-6 { continue }
-            let (al, ar) = (l * gl * parte, r * gr * parte);
-            for (i, &(e, d)) in ROTA.iter().enumerate() { let f = self.fase[i][k]; self.o[e][k] += al * f; self.o[d][k] += ar * f }
-        }
-        for &(e, d, r) in &COPIA { for k in 0..K { let f = self.fase[r][k] * 0.6; let (a, b) = (self.o[L][k] * f, self.o[R][k] * f); self.o[e][k] += a; self.o[d][k] += b } }
     }
 
     /// One 7.1 pair: a quarter of what the two sides do not share moves up to the ceiling speakers.

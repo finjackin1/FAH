@@ -1,5 +1,5 @@
 //! Updates: looks at the project's own releases, downloads, checks and swaps FAH.exe (the old one is kept and comes back if anything fails).
-use fah::{base::{self, estado, log, sim}, motor::{self, instala, surround::elevado}, rede};
+use fah::{base::{self, estado, log, sim}, motor::{self, surround::elevado}, rede};
 use serde_json::Value;
 use std::{fs, path::{Path, PathBuf}, sync::{Mutex, atomic::{AtomicBool, Ordering::Relaxed}}, time::Duration};
 
@@ -68,7 +68,7 @@ fn buscar() -> Result<Option<String>, String> {
     let _ = fs::remove_dir_all(&aberto);
     Ok(Some(v))
 }
-fn parado() -> bool { let s = motor::situacao(); s.saida.is_none() && s.mic.is_none() && !instala::ocupado() }
+fn parado() -> bool { let s = motor::situacao(); s.saida.is_none() && s.mic.is_none() }
 fn instalar_sozinho(v: &str) {
     let marca = base::pasta("config").join("att-tentada.txt");
     let ja = fs::read_to_string(&marca).is_ok_and(|t| t.trim() == v);
@@ -82,7 +82,7 @@ fn instalar_sozinho(v: &str) {
 
 /// Swaps the files and reopens. The settings stay.
 pub fn instalar() {
-    let r = if !base::instalado() || !preparado().exists() { Err("não tem atualização pronta".to_string()) } else if instala::ocupado() { Err("o FAH está instalando um cabo; tente daqui a pouco".into()) } else {
+    let r = if !base::instalado() || !preparado().exists() { Err("não tem atualização pronta".to_string()) } else {
         trocar(&preparado(), &base::exe()).or_else(|e| { log(format!("trocar: {e}")); let a = format!("--trocar \"{}\"", preparado().display()); if elevado(&base::exe(), &a, 60) == Some(0) { Ok(()) } else { Err("não consegui trocar o arquivo".into()) } }) };
     match r {
         Err(e) => por(Estado::Erro(e)),

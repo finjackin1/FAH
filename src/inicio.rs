@@ -1,6 +1,6 @@
 //! Início: the effect of one side as a big card with live bars; and the live screen of Cancelar ruído.
 use crate::{Ini, Janela, Nav, app::app};
-use fah::{base::{estado, salvar_em, sim}, espectro::{NB, Preguicosa}, motor::{self, MIC, SOM, ajustes, cabos::Estado, instala}, predef::curto, util::agora};
+use fah::{base::{estado, salvar_em, sim}, espectro::{NB, Preguicosa}, motor::{self, MIC, SOM, ajustes, cabos::Estado}, predef::curto, util::agora};
 use slint::ComponentHandle;
 use std::{cell::{Cell, RefCell}, fmt::Write, rc::Rc, sync::atomic::Ordering::Relaxed};
 
@@ -17,9 +17,6 @@ pub struct Inicio {
 
 /// Why the cable cannot be used.
 pub fn motivo(s: &motor::Situacao) -> &'static str {
-    use instala::Fase::*;
-    if matches!(s.instala, Baixando(_) | Instalando | Conferindo) { return "O FAH está instalando o cabo virtual" }
-    if s.reiniciar { return "Falta reiniciar o PC para o cabo aparecer" }
     match s.cabo.as_ref().map(|c| c.estado) { Some(Estado::Desativado) => "O cabo está desligado no Windows", Some(Estado::Servico) => "O som do Windows não respondeu", _ => "Falta um cabo virtual" }
 }
 pub fn sem_som(s: &motor::Situacao) -> bool { s.saida.is_none() && s.cabo.as_ref().is_some_and(|c| c.estado != Estado::Achou) }
@@ -43,7 +40,7 @@ impl Inicio {
     fn chave(&self) {
         let (mic, s) = (self.mic(), motor::situacao());
         if mic && s.sem_cabo_mic && s.mic.is_none() { return app(|a| a.recado_por(s.erro_mic.as_deref().unwrap_or("Falta um cabo virtual para o microfone"), 5000)) }
-        if !mic && sem_som(&s) { return app(|a| a.recado_por(&format!("{}: o som do PC só passa por aqui com um cabo virtual.", motivo(&s)), 5000)) }
+        if !mic && sem_som(&s) { return app(|a| a.recado_por(&motivo(&s), 5000)) }
         let k = if mic { "ruido" } else { "som71" };
         salvar_em("ligado", k, !sim(&estado("ligado")[k], true));
         ajustes::chaves();
@@ -51,7 +48,7 @@ impl Inicio {
     }
     fn botao(&self) {
         let (mic, s) = (self.mic(), motor::situacao());
-        if mic { if s.sem_cabo_mic && s.mic.is_none() { return instala::mic() } self.esperar(); motor::fazer(|m| { m.ligar_mic(true); }) }
+        if mic { if s.sem_cabo_mic && s.mic.is_none() { return app(|a| a.cabo.abrir()) } self.esperar(); motor::fazer(|m| { m.ligar_mic(true); }) }
         else if sem_som(&s) { app(|a| a.cabo.abrir()) } else { self.esperar(); motor::fazer(|m| { m.ligar(true); }) }
     }
     fn esperar(&self) { self.espera.set(true); self.pintar(); let v = motor::VERSAO.load(Relaxed); motor::fazer(move |_| { if motor::VERSAO.load(Relaxed) == v { motor::mudar(|_| {}) } }) }
@@ -86,12 +83,12 @@ impl Inicio {
             aparelho = nome_de(s.mic.clone().or_else(|| padrao(false)), "Seu microfone");
             erro = s.erro_mic.is_some() && !lig && !falta;
             sub = if self.espera.get() { "Ligando…" } else if falta { "Falta um cabo virtual para o microfone" } else if erro { "O microfone não ligou" } else if lig { "Limpando a sua voz para as chamadas e jogos" } else { "Desligado: os programas ouvem o seu microfone direto, sem limpeza" }.to_string();
-            if falta && s.pode_lite { botao = "Instalar cabo do microfone" } else if !lig && !falta { botao = "Ligar o microfone"; ic = 2 }
+            if falta { botao = "Ver o que fazer" } else if !lig { botao = "Ligar o microfone"; ic = 2 }
         } else {
             let (lig, sem) = (s.saida.is_some(), sem_som(&s));
             let toca = self.tocando(&s);
             self.tocava.set(toca);
-            (nome, linha) = ("Som 3D", if s.sem71.is_none() { "Com caixas no alto e atrás de você" } else { "Seu cabo só passa estéreo" });
+            (nome, linha) = ("Som 3D", if motor::tela::em_uso() { "7.1 do jogo, pelo Windows Sonic" } else if s.sem71.is_none() { "Com caixas no alto e atrás de você" } else if motor::direto::sem_cabo() { "A partir do estéreo, sem cabo" } else { "Seu cabo só passa estéreo" });
             etiqueta = if self.comparar.get() { "Sem o FAH" } else if !lig { "Desligado" } else if toca { "Tocando agora" } else { "Pronto" };
             aparelho = nome_de(s.saida.clone().or_else(|| padrao(true)), "Seu fone");
             erro = s.erro_som.is_some() && !lig && !sem;

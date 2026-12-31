@@ -47,7 +47,7 @@ impl Conjunto {
         let (mut par, mut ser) = (vec![], vec![]);
         if a.graves.abs() > 0.01 { par.push(Secao::nova(coef(Tipo::PassaBaixa, 90., 0.8, 0.), db(a.graves) - 1.)) }
         if a.agudos.abs() > 0.01 { par.push(Secao::nova(coef(Tipo::PassaAlta, 10000., 0.6, 0.), db(a.agudos) - 1.)) }
-        for b in a.correcao.iter().filter(|b| b.on && b.g.abs() >= 0.005) { ser.push(Secao::nova(coef(b.t, b.f, b.q.clamp(0.1, 12.), b.g.clamp(-24., 24.)), 0.)) }
+        for b in a.correcao.iter().filter(|b| b.on && b.g.abs() >= 0.005) { ser.push(Secao::nova(coef(b.t, b.f.clamp(10., 23000.), b.q.clamp(0.1, 12.), b.g.clamp(-24., 24.)), 0.)) }
         for b in a.bandas.iter().filter(|b| b.on) {
             let (f, q, g) = (b.f.clamp(10., 24000.), b.q.clamp(0.1, 12.), b.g.clamp(-15., 15.));
             if g.abs() < 0.005 { continue }
@@ -82,6 +82,8 @@ pub struct Equalizador { pub pedido: Pedido, atual: Option<Conjunto>, velho: Opt
 
 impl Equalizador {
     pub fn novo(pedido: Pedido) -> Self { Self { pedido, ..Default::default() } }
+    /// Forgets the sound that went through; the setting stays.
+    pub fn zerar(&mut self) { self.velho = None; if let Some(c) = &mut self.atual { for s in c.par.iter_mut().chain(&mut c.ser) { (s.z1, s.z2) = ([0.; 2], [0.; 2]) } } }
     pub fn processar(&mut self, lr: &mut [f32]) {
         if self.velho.is_none() && let Some(a) = self.pedido.try_lock().ok().and_then(|mut p| p.take()) {
             let mut c = Conjunto::novo(&a);

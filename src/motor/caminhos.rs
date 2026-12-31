@@ -1,6 +1,6 @@
 //! The two paths. Sound: Windows default = cable -> effects -> real output. Mic: real mic -> effects -> second cable = Windows default mic.
 //! A device that leaves: FAH moves to the one used before it; with none left the path waits and comes back by itself.
-use super::{Motor, SITUACAO, aparelhos::*, cabos::Cabo, daqui, encerrando, fazer, fluxo::{Entrada, Escutas, Saida}, mudar, surround, voz::Teste};
+use super::{Motor, SITUACAO, aparelhos::*, cabos::Cabo, daqui, direto::{self, Direto}, encerrando, fazer, fluxo::{AoPerder, Entrada, Escutas, Saida}, mudar, placa, tela, voz::Teste};
 use crate::base::{self, log, salvar, texto, textos};
 use serde_json::json;
 use std::{os::windows::process::CommandExt, sync::atomic::Ordering::Relaxed, time::Instant};
@@ -16,6 +16,7 @@ fn lembrar(chave: &str, nome: &str) {
     salvar(chave, nome); salvar(&h, json!(l));
 }
 fn dos_reais(saida: bool) -> Vec<Ponta> { reais(saida).unwrap_or_default() }
+fn reais_e_cabos(id: &str) -> Option<Ponta> { listar(true, LIGADO).ok()?.into_iter().find(|p| p.id == id) }
 /// Who takes over: the most recent of the history still there, else the first real one.
 fn substituto(saida: bool, perdido: &str) -> Option<Ponta> {
     let l: Vec<Ponta> = dos_reais(saida).into_iter().filter(|p| p.nome != perdido).collect();
@@ -30,16 +31,20 @@ impl Motor {
     }
 
     // ---- sound
+    /// Sound on, with or without a cable.
+    fn som_ligado(&self) -> bool { self.entrada.is_some() || self.direto.is_some() }
     pub fn ligar(&mut self, religar: bool) -> bool {
-        if self.entrada.is_some() { return true }
+        if self.som_ligado() { return true }
         if encerrando() { return false }
         if !religar && GUARDA_SOM.devolver() { log("padrão do Windows devolvido (a última sessão caiu)") }
         self.cabo_caiu = false;
         self.desestacionar("som");
-        let Some(cabo) = self.conferir_cabo().cabo else { mudar(|s| s.erro_som = None); return false };
+        let achado = self.conferir_cabo();
+        if direto::sem_cabo() { return self.ligar_direto(religar) }
+        let Some(cabo) = achado.cabo else { mudar(|s| s.erro_som = None); return false };
         // the one the user picked, else the Windows default, else the last one, else any
-        let l = dos_reais(true);
-        let (escolhida, ultima) = (texto("saidaEscolhida").filter(|n| self.escolhida_falhou.as_ref() != Some(n)), texto("saida"));
+        let l = if religar { dos_reais(true) } else { self.acordar_reais(true) };
+        let (escolhida, ultima) = (texto("saidaEscolhida").filter(|n| self.escolhida_falhou.as_ref() != Some(n) && !cabo.tela()), texto("saida"));
         let achar = |n: &Option<String>| l.iter().find(|p| Some(&p.nome) == n.as_ref());
         let Some(s) = achar(&escolhida).or(l.iter().find(|p| p.padrao)).or(achar(&ultima)).or(l.first()).cloned() else {
             self.som_espera = true;
@@ -49,13 +54,59 @@ impl Motor {
             return false
         };
         self.som_espera = false;
-        if !religar { self.garantir71(&cabo) }
+        if !religar && !cabo.tela() { self.garantir71(&cabo) }
         match self.abrir_som(&cabo, &s) {
             Ok(()) => { mudar(|x| { x.saida = Some(s.nome.clone()); x.erro_som = None }); log(format!("som: {} ({} canais) -> {}", cabo.captar.nome, self.entrada.as_ref().map_or(0, |e| e.canais), s.nome)); true }
             Err(e) => { self.fechar_som(); GUARDA_SOM.devolver(); log(format!("o som não ligou: {e}")); mudar(|x| x.erro_som = Some(amigo(&e, false).unwrap_or(FALHA_SOM).into())); false }
         }
     }
+    /// Without a cable: the output is always the Windows default, where the programs already play.
+    fn ligar_direto(&mut self, religar: bool) -> bool {
+        let (l, ultima) = (if religar { dos_reais(true) } else { self.acordar_reais(true) }, texto("saida"));
+        let Some(s) = l.iter().find(|p| p.padrao).or(l.iter().find(|p| Some(&p.nome) == ultima.as_ref())).or(l.first()).cloned() else {
+            self.som_espera = true;
+            mudar(|s| s.erro_som = None);
+            log("nenhuma saída de som real: esperando uma");
+            self.aviso("Sem saída de som. O FAH volta sozinho quando você conectar uma.");
+            return false
+        };
+        self.som_espera = false;
+        self.soltar_chamadas();
+        self.largar_reserva(None);
+        tela::limpar(&s.id);
+        if !s.padrao { let _ = definir(&s.id, true).inspect_err(|e| log(format!("sair do cabo: {e}"))); }
+        self.vez += 1; self.vez_som = self.vez;
+        let (vez, cadeia) = (self.vez, self.cadeia_som.clone());
+        let r = Saida::abrir_com(&s, Some(Box::new(move |x, lr| cadeia.lock().unwrap_or_else(|e| e.into_inner()).processar(x, lr))),
+            Box::new(move |e| { log(format!("saída parou: {e}")); daqui(500, move |m| if m.vez_som == vez && m.direto.is_some() { let n = m.saida.as_ref().map(|s| s.nome.clone()).unwrap_or_default(); m.fechar_som(); m.saida_perdida(&n) }) }))
+            .and_then(|o| Direto::novo(&s.id).map(|d| (o, d)));
+        match r {
+            Ok((o, d)) => {
+                (self.saida, self.direto) = (Some(o), Some(d));
+                self.guardar_morte();
+                if texto("saida").as_deref() != Some(&s.nome) || textos(&base::estado("saidaHist")).is_empty() { lembrar("saida", &s.nome) }
+                mudar(|x| { x.saida = Some(s.nome.clone()); x.erro_som = None });
+                log(format!("som sem cabo: {}", s.nome));
+                self.acertar_direto();
+                true
+            }
+            Err(e) => { self.fechar_som(); log(format!("o som não ligou: {e}")); mudar(|x| x.erro_som = Some(amigo(&e, false).unwrap_or(FALHA_SOM).into())); false }
+        }
+    }
+    pub fn acertar_direto(&mut self) {
+        let (Some(d), Some(s)) = (&mut self.direto, &self.saida) else { return };
+        for x in d.acertar(s) { log(format!("sem cabo: {x} fica sem efeitos")); self.aviso(format!("O Windows não deixa o FAH tratar o som de {x}. Ele toca direto, sem efeitos.")) }
+    }
+    /// Cable screen: with or without a cable.
+    pub fn por_sem_cabo(&mut self, on: bool) {
+        self.fechar_som(); self.fechar_mic(); self.soltar_chamadas();
+        GUARDA_SOM.devolver(); GUARDA_MIC.devolver();
+        salvar("semcabo", on);
+        self.ligar(false);
+        self.ligar_mic(false);
+    }
     fn abrir_som(&mut self, cabo: &Cabo, s: &Ponta) -> windows::core::Result<()> {
+        self.largar_reserva(Some(&s.id));
         self.vez += 1; self.vez_som = self.vez;
         let vez = self.vez;
         let saida = Saida::abrir(s, Box::new(move |e| { log(format!("saída parou: {e}")); daqui(500, move |m| if m.vez_som == vez && m.entrada.is_some() { let n = m.saida.as_ref().map(|s| s.nome.clone()).unwrap_or_default(); m.fechar_som(); m.saida_perdida(&n) }) }))?;
@@ -64,7 +115,7 @@ impl Motor {
         self.entrada = Some(Entrada::abrir(&cabo.captar, cabo.loopback, Some(Box::new(move |x, lr| cadeia.lock().unwrap_or_else(|e| e.into_inner()).processar(x, lr))), Escutas::com(l),
             Box::new(move |e| { log(format!("cabo do som parou: {e}")); fazer(move |m| if m.vez_som == vez && m.entrada.is_some() { m.cabo_perdido() }) }))?);
         if texto("saida").as_deref() != Some(&s.nome) || textos(&base::estado("saidaHist")).is_empty() { lembrar("saida", &s.nome) }
-        self.prender_chamadas(&s.id);
+        if cabo.tela() { self.jogos.espelho = None; self.jogos.espelho = Some(tela::Espelho::novo(&cabo.tocar.id, &s.id)) } else { self.prender_chamadas(&s.id) }
         GUARDA_SOM.trocar(&cabo.tocar.id, self.fah_ligou(&cabo.tocar.id).then_some(&s.id))?;       // a cable that already was the default stays so on exit
         self.guardar_morte();
         Ok(())
@@ -73,21 +124,38 @@ impl Motor {
         self.vez_som = 0;
         self.parar_ouvir();
         self.soltar_desvios();
-        self.entrada = None; self.saida = None;
+        self.direto = None;                                  // first: the programs are heard again
+        self.entrada = None; self.saida = None; self.jogos.espelho = None;
         mudar(|s| s.saida = None);
     }
     /// The user turned the sound off: Windows plays straight again.
     pub fn desligar(&mut self) {
         (self.cabo_caiu, self.som_espera) = (false, false);
         let c = self.entrada.is_some().then(|| self.cabo.clone()).flatten();
-        self.fechar_som(); self.soltar_chamadas(); GUARDA_SOM.devolver();
+        self.fechar_som(); self.soltar_chamadas(); GUARDA_SOM.devolver(); tela::soltar_tudo();
         mudar(|s| s.erro_som = None);
         self.estacionar("som", c);
     }
+    /// Straight to the spare output, with the real one still playing: no pause, and the game stays in 7.1.
+    fn pular_para_reserva(&mut self) -> bool {
+        let Some(id) = self.entrada.as_ref().and_then(|_| tela::usar_reserva()) else { return false };
+        let (Some(p), Some(s)) = (reais_e_cabos(&id), self.saida.as_ref().map(|s| s.id.clone())) else { tela::soltar(); return false };
+        let (vez, cadeia, escutas) = (self.vez_som, self.cadeia_som.clone(), self.entrada.as_ref().unwrap().escutas.clone());
+        self.jogos.espelho = None;
+        self.jogos.espelho = Some(tela::Espelho::novo(&id, &s));                           // its volume first: the game is heard at the right level
+        let r = GUARDA_SOM.trocar(&id, self.fah_ligou(&id).then_some(&s)).and_then(|_| Entrada::abrir(&p, true, Some(Box::new(move |x, lr| cadeia.lock().unwrap_or_else(|e| e.into_inner()).processar(x, lr))), escutas,
+            Box::new(move |e| { log(format!("cabo do som parou: {e}")); fazer(move |m| if m.vez_som == vez && m.entrada.is_some() { m.cabo_perdido() }) })));
+        match r {
+            Ok(e) => { self.entrada = Some(e); log(format!("a saída do 7.1 sumiu: já passou para {}", p.nome)); self.trocou_de_tela(&id); self.conferir_cabo(); true }
+            Err(e) => { log(format!("a reserva não abriu: {e}")); tela::soltar(); false }
+        }
+    }
     fn cabo_perdido(&mut self) {
+        if self.cabo.as_ref().is_some_and(Cabo::tela) && self.pular_para_reserva() { return }
         self.fechar_som(); GUARDA_SOM.devolver();
         self.cabo_caiu = true;
         let ha = self.conferir_cabo().cabo.is_some();
+        if direto::sem_cabo() { self.ligar(true); return }     // the cable is gone: the sound goes on without it
         mudar(|s| s.erro_som = ha.then(|| "O cabo virtual do FAH parou de enviar som. Clique para tentar de novo.".into()));
     }
     /// The real output is gone (path already closed).
@@ -97,6 +165,10 @@ impl Motor {
             if self.perda_som.is_none_or(|t| t.elapsed().as_secs() > 15) { self.perda_som = Some(Instant::now()); self.ligar(true); return }
             GUARDA_SOM.devolver();
             return mudar(|s| s.erro_som = Some("A saída de som parou de funcionar. Clique para tentar de novo.".into()));
+        }
+        if direto::sem_cabo() && !dos_reais(true).is_empty() {
+            if self.ligar(true) && let Some(n) = super::situacao().saida { self.aviso(format!("{perdido} saiu. O som passou para {n}.")) }
+            return
         }
         let Some(p) = substituto(true, perdido) else {
             GUARDA_SOM.devolver();
@@ -110,6 +182,7 @@ impl Motor {
     }
     /// Playing on a stand-in and the picked output is back: the sound returns to it.
     fn voltar_escolhida(&mut self) {
+        if direto::sem_cabo() || tela::em_uso() { return }   // Windows itself goes back to its default
         let (Some(nome), Some(atual)) = (texto("saidaEscolhida"), self.saida.as_ref().map(|s| s.nome.clone())) else { return };
         let Ok(l) = reais(true) else { return };
         let Some(p) = l.into_iter().find(|p| p.nome == nome) else { self.escolhida_falhou = None; return };
@@ -136,7 +209,11 @@ impl Motor {
     pub fn trocar_padrao(&mut self, som: bool, id: &str) {
         let Some(p) = dos_reais(som).into_iter().find(|p| p.id == id) else { return };
         if som { self.escolhida_falhou = None; salvar("saidaEscolhida", p.nome.clone()) }
-        if som && self.entrada.is_some() {
+        if som && self.direto.is_some() {
+            if let Err(e) = definir(id, true) { log(format!("trocar padrão: {e}")) }
+            self.fechar_som();
+            self.ligar(true);
+        } else if som && self.entrada.is_some() {
             GUARDA_SOM.novo_original(id);
             lembrar("saida", &p.nome);
             self.fechar_som();
@@ -172,8 +249,8 @@ impl Motor {
         self.mic_caiu = false;
         self.desestacionar("mic");
         if self.cabo.is_none() { self.conferir_cabo(); }
-        let Some(cabo) = self.achar_cabo_mic() else { let (c, l) = (self.cabo.clone(), super::situacao().pode_lite); mudar(|s| s.erro_mic = Some(sem_segundo(c.as_ref(), l).into())); return false };
-        let l = dos_reais(false);
+        let Some(cabo) = self.achar_cabo_mic() else { let c = self.cabo.clone(); mudar(|s| s.erro_mic = Some(sem_segundo(c.as_ref()).into())); return false };
+        let l = if religar { dos_reais(false) } else { self.acordar_reais(false) };
         let ultimo = texto("mic");
         let Some(p) = qual.or_else(|| l.iter().find(|p| p.padrao).or(l.iter().find(|p| Some(&p.nome) == ultimo.as_ref())).or(l.first()).cloned()) else {
             self.mic_espera = true;
@@ -195,13 +272,20 @@ impl Motor {
                 self.acertar_copias();
                 true
             }
+            Err(e) if cabo.placa() => {
+                self.fechar_mic(); GUARDA_MIC.devolver(); log(format!("microfone sem cabo não deu: {e}"));
+                placa::FALHOU.store(true, Relaxed);
+                self.desligar_lado(&cabo.captar.id);
+                self.ligar_mic_em(Some(p), religar)                     // another cable, if there is one
+            }
             Err(e) => { self.fechar_mic(); GUARDA_MIC.devolver(); log(format!("o microfone não ligou: {e}")); mudar(|s| s.erro_mic = Some(amigo(&e, true).unwrap_or(FALHA_MIC).into())); false }
         }
     }
     fn abrir_mic(&mut self, cabo: &Cabo, p: &Ponta) -> windows::core::Result<()> {
         self.vez += 1; self.vez_mic = self.vez;
         let vez = self.vez;
-        let saida = Saida::abrir(&cabo.tocar, Box::new(move |e| { log(format!("cabo do microfone parou: {e}")); fazer(move |m| if m.vez_mic == vez { m.fechar_mic(); GUARDA_MIC.devolver(); m.mic_caiu = true; mudar(|s| s.erro_mic = Some("O cabo virtual do microfone foi desconectado.".into())) }) }))?;
+        let perder: AoPerder = Box::new(move |e| { log(format!("cabo do microfone parou: {e}")); fazer(move |m| if m.vez_mic == vez { m.fechar_mic(); GUARDA_MIC.devolver(); m.mic_caiu = true; mudar(|s| s.erro_mic = Some("O cabo virtual do microfone foi desconectado.".into())) }) });
+        let saida = if cabo.placa() { Saida::abrir_placa(&cabo.tocar, placa::provar(cabo)?, perder)? } else { Saida::abrir(&cabo.tocar, perder)? };
         let (cadeia, l) = (self.cadeia_mic.clone(), saida.leitor(30));
         self.saida_mic = Some(saida);
         self.entrada_mic = Some(Entrada::abrir(p, false, Some(Box::new(move |_, lr| cadeia.lock().unwrap_or_else(|e| e.into_inner()).processar(lr))), Escutas::com(l),
@@ -254,12 +338,20 @@ impl Motor {
     /// Cable screen "Verificar de novo" and the watcher: detects again and changes only what depends on it. Sound the user turned off stays off.
     pub fn refazer_cabo(&mut self) {
         if encerrando() { return }
+        if direto::escolhido() { self.conferir_cabo(); if self.sem_cabo_mic() { self.ligar_mic(false); } return }
+        let (sem, ruim) = (direto::sem_cabo(), super::situacao().cabo.is_none_or(|c| c.estado != super::cabos::Estado::Achou));
         let (tinha, aberto) = (self.cabo.is_some(), self.entrada.is_some().then(|| self.cabo.as_ref().map(|c| c.tocar.id.clone())).flatten());
         let novo = self.conferir_cabo().cabo.map(|c| c.tocar.id);
-        if let Some(novo) = novo {
+        if direto::sem_cabo() {
+            if aberto.is_some() { self.fechar_som(); GUARDA_SOM.devolver(); }
+            if aberto.is_some() || self.cabo_caiu || ruim { self.ligar(true); }
+            if self.sem_cabo_mic() { self.ligar_mic(false); }
+        } else if let Some(novo) = novo {
             let mic = self.cabo_mic.as_ref().is_some_and(|c| c.tocar.id == novo);
             if mic { self.fechar_mic(); GUARDA_MIC.devolver(); }             // the mic's cable is the sound's now
-            if aberto.as_ref().is_some_and(|a| *a != novo) { self.fechar_som(); GUARDA_SOM.devolver(); self.ligar(false); } else if !tinha && aberto.is_none() { self.ligar(false); }
+            if aberto.as_ref().is_some_and(|a| *a != novo) { self.fechar_som(); GUARDA_SOM.devolver(); self.ligar(false); }
+            else if self.direto.is_some() { self.fechar_som(); self.ligar(false); }                 // a cable showed up: everything it can do
+            else if !tinha && aberto.is_none() && !sem { self.ligar(false); }
             if mic || self.sem_cabo_mic() { self.ligar_mic(false); }
         }
     }
@@ -270,19 +362,13 @@ impl Motor {
         super::voz::PARAR.fetch_add(1, Relaxed);
         self.fechar_copias(); self.fechar_mic(); self.fechar_som(); self.soltar_chamadas();
         GUARDA_SOM.devolver(); GUARDA_MIC.devolver();
+        tela::soltar_tudo();                                 // before they go off
         self.desligar_ligados();
     }
 }
 
-/// Which cable solves a missing mic cable, by the sound cable's brand.
-fn sem_segundo(som: Option<&Cabo>, lite: bool) -> &'static str {
-    match som {
-        None => "O microfone precisa de um cabo virtual só para ele, além do cabo do som do PC. Sem cabo nenhum, instale um para o som e outro para o microfone.",
-        Some(_) if lite => "Falta um cabo virtual para o microfone. Clique em Instalar cabo do microfone: o FAH baixa o Virtual Audio Cable Lite, que é grátis.",
-        Some(c) if c.vac() && super::cabos::lite(&c.tocar.nome) => "O Virtual Audio Cable Lite tem um cabo só, e ele já leva o som do PC. Para o microfone, instale o VB-CABLE A (VB-Audio) ou a versão completa do Virtual Audio Cable.",
-        Some(c) if c.vac() && surround::motivo(c).is_some() => "Falta um segundo cabo para o microfone. Na versão completa do Virtual Audio Cable, mude Cables para 2 no painel. A versão Lite tem um cabo só: instale o VB-CABLE A (VB-Audio).",
-        Some(c) if c.vac() => "Falta a Line 2 para o microfone. Abra o painel do Virtual Audio Cable, mude Cables para 2 e clique em Set.",
-        Some(c) if c.marca == "VB-CABLE" => "Falta o CABLE-A para o microfone. Instale o VB-CABLE A (VB-Audio) e abra o FAH de novo.",
-        Some(_) => "O Voicemeeter não tem um cabo livre que o FAH consiga usar para o microfone. Instale o VB-CABLE A (VB-Audio) ou o Virtual Audio Cable.",
-    }
+/// What solves a missing path for the mic.
+fn sem_segundo(som: Option<&Cabo>) -> &'static str {
+    if som.is_some() { "Falta um segundo cabo para o microfone. No painel do Virtual Audio Cable, mude Cables para 2 e clique em Set." }
+    else { "Este PC não tem como limpar o microfone sem cabo. O FAH recomenda o Virtual Audio Cable, na versão paga." }
 }

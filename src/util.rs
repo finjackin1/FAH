@@ -35,4 +35,9 @@ impl Trilha {
     }
 }
 
+/// Broken samples (a program or driver that sends NaN, infinity or nonsense) must never reach a filter: its memory would stay broken for good.
+pub fn sanear(x: &mut [f32]) { for v in x { *v = if v.is_finite() { v.clamp(-16., 16.) } else { 0. } } }
+/// Step of a blend that takes n samples, towards 0 or 1.
+pub fn rampa(g: &mut f32, on: bool, n: f32) -> f32 { *g = if on { (*g + 1. / n).min(1.) } else { (*g - 1. / n).max(0.) }; *g }
+
 pub fn db_f(db: f32) -> f32 { 10f32.powf(db / 20.) }

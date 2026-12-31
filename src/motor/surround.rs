@@ -73,6 +73,8 @@ fn alto_falantes(id: &str) {
 fn canais(p: &Ponta) -> u16 { formato_atual(&p.id).map_or(0, |f| f.canais) }
 pub fn pronto(c: &Cabo) -> bool { canais(&c.tocar) == 8 && canais(&c.captar) == 8 }
 
+/// Full VAC on this PC: the only cable that takes 7.1.
+pub fn completo() -> bool { api(false).is_some() }
 /// Why games cannot send 7.1 through this cable (None = they can).
 pub fn motivo(c: &Cabo) -> Option<String> {
     if !c.vac() { return Some(format!("O {} só passa estéreo. Para os jogos mandarem 7.1, instale o Virtual Audio Cable (versão completa). O Som 3D continua funcionando a partir do estéreo.", c.marca)) }

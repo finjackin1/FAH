@@ -107,7 +107,7 @@ export component TelaCabo inherits Rectangle {
     TouchArea { }
     property <color> cor: Cab.cor == 1 ? #30d158 : Cab.cor == 2 ? Tema.perigo : Tema.som;
     property <length> an: Cab.mais && Cab.manual ? 72px : 96px; animate an { duration: 300ms; easing: Tema.curva; }
-    property <length> alt: root.an + 460px + (Cab.mais && Cab.manual ? 140px : 0px) + (Cab.manual ? 44px : 0px) - 64px; animate alt { duration: 300ms; easing: Tema.curva; }
+    property <length> alt: root.an + 460px + (Cab.mais && Cab.manual ? 36px : 0px) + (Cab.manual ? 44px : 0px) - 64px; animate alt { duration: 300ms; easing: Tema.curva; }
     Rectangle { x: (root.width - 440px) / 2; width: 440px; y: max(8px, (root.height - root.alt) / 2); height: root.alt;
         an := Rectangle { x: (parent.width - self.width) / 2; y: 0; width: root.an; height: root.an;
             Rectangle { border-radius: self.width / 2; border-width: 4px; border-color: Cab.cor == 0 ? Tema.bg2 : root.cor; }
@@ -133,10 +133,10 @@ export component TelaCabo inherits Rectangle {
                     Rot { text: b.nome; font-weight: 600; color: b.forte ? black : Tema.fg; } }
                 tb := TouchArea { mouse-cursor: pointer; clicked => { Cab.aperta(b.id); } } } }
         if Cab.manual: Rectangle { y: root.an + 376px; width: 200px; height: 28px; border-radius: 8px; background: tm.has-hover ? Tema.controle : transparent;
-            Ico { x: 6px; source: Cab.mais ? @image-url("icones/seta-baixo.svg") : @image-url("icones/cb-seta.svg"); tam: 14px; cor: Tema.fg2; } Rot { x: 26px; text: "Ou instale outro cabo pelo site"; font-size: 12px; color: Tema.fg2; }
+            Ico { x: 6px; source: Cab.mais ? @image-url("icones/seta-baixo.svg") : @image-url("icones/cb-seta.svg"); tam: 14px; cor: Tema.fg2; } Rot { x: 26px; text: "Cabo recomendado"; font-size: 12px; color: Tema.fg2; }
             tm := TouchArea { mouse-cursor: pointer; clicked => { Cab.mais = !Cab.mais; } } }
-        if Cab.manual && Cab.mais: Rectangle { y: root.an + 412px; height: 156px; border-radius: 12px; background: Tema.bg;
-            for s[i] in [{ n: "VB-CABLE", d: "Grátis. É o que o FAH instala sozinho." }, { n: "Virtual Audio Cable", d: "Pago. O único com Som 7.1 completo." }, { n: "Voicemeeter Banana", d: "Grátis. Mesa de som com cabos inclusos." }]: Rectangle { y: i * 52px; height: 52px;
+        if Cab.manual && Cab.mais: Rectangle { y: root.an + 412px; height: 52px; border-radius: 12px; background: Tema.bg;
+            for s[i] in [{ n: "Virtual Audio Cable", d: "Pago. Som 7.1 e microfone. Baixe pelo site." }]: Rectangle { y: i * 52px; height: 52px;
                 if i > 0: Rectangle { y: 0; height: 1px; background: Tema.linha; }
                 nm := Rot { x: 16px; y: 7px; height: 19px; text: s.n; font-weight: 600; } Rot { x: 16px; y: 28px; height: 16px; text: s.d; font-size: 12px; color: Tema.fg2; }
                 if i == 0: Rectangle { x: 24px + nm.preferred-width; y: 7px; width: 88px; height: 19px; border-radius: 5px; background: Tema.som.with-alpha(0.16); Rot { text: "Recomendado"; font-size: 11px; font-weight: 600; color: Tema.som; } }

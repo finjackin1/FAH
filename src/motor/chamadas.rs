@@ -6,9 +6,9 @@ use std::collections::HashSet;
 
 const CHAMADAS: [&str; 14] = ["discord", "discordptb", "discordcanary", "teamspeak", "ts3client_win64", "slack", "teams", "ms-teams", "zoom", "skype", "whatsapp", "whatsapp.root", "telegram", "signal"];
 const ARQ: &str = "chamadas-presas.json";
-fn e_chamada(x: &str) -> bool { CHAMADAS.iter().any(|c| c.eq_ignore_ascii_case(x)) }
+pub fn e_chamada(x: &str) -> bool { CHAMADAS.iter().any(|c| c.eq_ignore_ascii_case(x)) }
 /// Programs the user pinned in the Mixer keep their device.
-fn fixado(x: &str) -> bool { MESA.fixos.lock().unwrap().iter().any(|f| f.lado == "som" && f.x.eq_ignore_ascii_case(x)) }
+pub fn fixado(x: &str) -> bool { MESA.fixos.lock().unwrap().iter().any(|f| f.lado == "som" && f.x.eq_ignore_ascii_case(x)) }
 
 #[derive(Default)]
 pub struct Chamadas { presas: std::collections::HashMap<u32, String>, recusadas: HashSet<u32> }
