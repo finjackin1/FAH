@@ -121,7 +121,7 @@ impl Motor {
         self.copias.vivas();
         self.acertar_desvios();
     }
-    fn nao_copiou(&mut self, x: &str, o_que: &str) { if self.copias.avisados.insert(format!("{x}|{o_que}")) { self.aviso(format!("Não deu para {o_que} o som de {x}.")) } }
+    fn nao_copiou(&mut self, x: &str, o_que: &str) { if self.copias.avisados.insert(format!("{x}|{o_que}")) { self.aviso(format!("Não deu para {o_que} o som de {}.", super::programa::bonito(x))) } }
 
     /// A device plays (or hears) and it also comes out of the main sound, raw, at that device's own volume. The main one itself waits.
     fn acertar_desvios(&mut self) {

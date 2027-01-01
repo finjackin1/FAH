@@ -1,7 +1,7 @@
 //! Sound of one program (and its children) as a copy, straight from Windows (process loopback, Windows 10 2004+), pushed into a reader.
 use super::{aparelhos::formato, fluxo::{Fio, Leitor, Sinal, TAXA}};
 use crate::util::{F32, agora, db_f, sanear};
-use std::{sync::{Arc, Condvar, Mutex, atomic::{AtomicBool, Ordering::Relaxed}}, time::Duration};
+use std::{collections::HashMap, sync::{Arc, Condvar, Mutex, atomic::{AtomicBool, Ordering::Relaxed}}, time::Duration};
 use windows::{
     Win32::{Foundation::{CloseHandle, E_FAIL}, Media::Audio::*, System::Diagnostics::ToolHelp::*},
     core::{Error, IUnknown, Interface, Ref, Result, implement},
@@ -300,7 +300,64 @@ fn todos() -> Vec<(u32, u32, String)> {
         }
         let _ = CloseHandle(h);
     }
+    separar(&mut v, linha);
     v
+}
+
+// ---- one browser opened with its own profile folder (a site turned into an app) is another program: "brave ~YouTubeMusic"
+const NAVEGADORES: [&str; 10] = ["brave", "chrome", "msedge", "vivaldi", "opera", "chromium", "thorium", "firefox", "librewolf", "zen"];
+const MARCA: &str = " ~";
+pub fn navegador(x: &str) -> bool { NAVEGADORES.iter().any(|n| n.eq_ignore_ascii_case(x)) }
+/// " ~YouTubeMusic" at the end of the name; empty = the program itself.
+pub fn sufixo(x: &str) -> &str { &x[base(x).len()..] }
+/// Name of the exe alone.
+pub fn base(x: &str) -> &str { x.split_once(MARCA).map_or(x, |p| p.0) }
+/// "YouTubeMusic" -> "YouTube Music"; None = the program itself.
+pub fn apelido(x: &str) -> Option<String> {
+    let p = x.split_once(MARCA)?.1;
+    let (mut s, mut antes) = (String::new(), ' ');
+    for c in p.chars() { if c.is_uppercase() && antes.is_lowercase() { s.push(' ') } s.push(if c == '_' { ' ' } else { c }); antes = c }
+    Some(s.replace("You Tube", "YouTube"))
+}
+/// For messages.
+pub fn bonito(x: &str) -> String { apelido(x).unwrap_or_else(|| x.into()) }
+/// Name FAH gives a process whose exe is `x`.
+pub fn nome_de(pid: u32, x: &str) -> String { if !navegador(x) { return x.into() } processos().into_iter().find(|p| p.0 == pid).map_or_else(|| x.into(), |p| p.2) }
+/// Command line -> None = helper process, Some(folder) = main one; the folder is empty when it is the usual one.
+pub fn perfil(l: &str) -> Option<String> {
+    if l.contains("--type=") || l.contains("-contentproc") { return None }
+    let Some((i, n)) = ["--user-data-dir=", "-profile "].iter().find_map(|k| l.find(k).map(|i| (i, k.len()))) else { return Some(String::new()) };
+    let r = l[i + n..].trim_start();
+    let v = if let Some(r) = r.strip_prefix('"') { r.split('"').next() } else if l[..i].ends_with('"') { r.split('"').next() } else { r.split_whitespace().next() }.unwrap_or("");
+    let p = v.trim_end_matches(['\\', '/', '"']).rsplit(['\\', '/']).next().unwrap_or("").trim();
+    Some(if p.eq_ignore_ascii_case("user data") { String::new() } else { p.into() })
+}
+fn separar(v: &mut [(u32, u32, String)], linha: impl Fn(u32) -> String) {
+    static LIDAS: Mutex<Option<HashMap<(u32, u32), Option<String>>>> = Mutex::new(None);
+    let mut lidas = LIDAS.lock().unwrap_or_else(|e| e.into_inner());
+    let antes = lidas.take().unwrap_or_default();
+    let m: HashMap<u32, (u32, String, Option<String>)> = v.iter().filter(|p| navegador(&p.2)).map(|p| (p.0, (p.1, p.2.to_lowercase(), antes.get(&(p.0, p.1)).cloned().unwrap_or_else(|| perfil(&linha(p.0)))))).collect();
+    *lidas = Some(m.iter().map(|(pid, p)| ((*pid, p.0), p.2.clone())).collect());
+    for p in v.iter_mut().filter(|p| m.contains_key(&p.0)) {
+        let (mut a, x) = (p.0, p.2.to_lowercase());
+        for _ in 0..32 { match m.get(&a).filter(|q| q.1 == x) { Some((_, _, Some(d))) => { if !d.is_empty() { p.2 += MARCA; p.2 += d } break } Some(q) if q.0 != a => a = q.0, _ => break } }
+    }
+}
+/// Command line of a process, as Windows keeps it.
+fn linha(pid: u32) -> String {
+    #[link(name = "ntdll")] unsafe extern "system" { fn NtQueryInformationProcess(h: windows::Win32::Foundation::HANDLE, c: i32, p: *mut u8, n: u32, r: *mut u32) -> i32; }
+    use windows::Win32::System::Threading::*;
+    unsafe {
+        let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return String::new() };
+        // UNICODE_STRING, then the text it points to; u64 keeps it aligned
+        let (mut b, mut n) = (vec![0u64; 1024], 0);
+        let mut r = NtQueryInformationProcess(h, 60, b.as_mut_ptr().cast(), 8192, &mut n);
+        if r < 0 && n > 8192 && n < 200_000 { b = vec![0u64; n as usize / 8 + 1]; r = NtQueryInformationProcess(h, 60, b.as_mut_ptr().cast(), (b.len() * 8) as u32, &mut n) }
+        let _ = CloseHandle(h);
+        if r < 0 { return String::new() }
+        let (tam, p) = ((b[0] & 0xffff) as usize / 2, b[1] as *const u16);
+        if p.is_null() { String::new() } else { String::from_utf16_lossy(std::slice::from_raw_parts(p, tam)) }
+    }
 }
 /// First processes of a program: capturing their tree takes every child (browser tabs, helpers) once.
 pub fn raizes(ps: &[(u32, u32, String)], nome: &str) -> Vec<u32> {
@@ -328,6 +385,19 @@ mod testes {
         let mut b = [1f32; 20]; d.passar(&mut b, 2, 4., 0); assert_eq!(b[19], 1.);
         let mut b = [1f32; 20]; d.passar(&mut b, 2, 4., 130); assert!((b[19] - 4.).abs() < 1e-4);
         let mut b = [1f32; 20]; d.passar(&mut b, 2, 2., 131); assert!((b[19] - 2.).abs() < 1e-4);
+    }
+    #[test] fn navegador_com_perfil_e_outro_programa() {
+        let d = |l: &str| perfil(l);
+        assert_eq!([d(r#""C:\b.exe" --a --user-data-dir="C:\x y\YouTubeMusic" --app=https://a"#), d(r#"b.exe "--user-data-dir=C:\x y\Outro\""#), d(r"b.exe --user-data-dir=C:\x\User Data --x"), d("b.exe"), d(r"b.exe --type=utility --user-data-dir=C:\x")],
+            [Some("YouTubeMusic".into()), Some("Outro".into()), Some("User".into()), Some(String::new()), None]);
+        let l = |pid: u32| match pid { 10 => "brave", 11 => "--type=gpu", 20 => r"brave --user-data-dir=C:\YouTubeMusic", 21 => "--type=utility", 30 => r"brave --user-data-dir=C:\Dentro", _ => "--user-data-dir=C:\\nada" }.to_string();
+        // 30 was opened by the main one itself
+        let mut v: Vec<_> = [(10, 1, "brave"), (11, 10, "brave"), (20, 9, "Brave"), (21, 20, "brave"), (30, 10, "brave"), (40, 1, "code")].map(|p| (p.0, p.1, p.2.to_string())).into();
+        separar(&mut v, l);
+        assert_eq!(v.iter().map(|p| p.2.as_str()).collect::<Vec<_>>(), ["brave", "brave", "Brave ~YouTubeMusic", "brave ~YouTubeMusic", "brave ~Dentro", "code"]);
+        assert_eq!((raizes(&v, "brave"), raizes(&v, "brave ~YouTubeMusic")), (vec![10], vec![20]));
+        assert_eq!((base(&v[2].2), apelido(&v[2].2).as_deref(), apelido("brave"), bonito("code")), ("Brave", Some("YouTube Music"), None, "code".into()));
+        assert!(linha(std::process::id()).to_lowercase().contains("fah"));
     }
     #[test] fn so_o_primeiro_processo_de_cada_programa() {
         let ps = [(10, 1, "chrome".to_string()), (11, 10, "Chrome".into()), (12, 11, "chrome".into()), (20, 1, "spotify".into())];

@@ -1,12 +1,12 @@
 //! Windows events: default device changed (by the user or by itself), devices and cables coming and going.
-use super::{Motor, aparelhos::*, cabos::{self, Estado}, direto, encerrando, fazer, mesa::MUDOU, mudar, situacao, tela};
+use super::{Motor, aparelhos::*, cabos::{self, Estado}, direto, encerrando, fazer, mesa::{MESA, MUDOU}, mudar, situacao, tela};
 use crate::base::log;
 use std::{sync::atomic::Ordering::Relaxed, time::{Duration, Instant}};
 use windows::{Win32::{Foundation::PROPERTYKEY, Media::Audio::*}, core::{PCWSTR, Result, implement}};
 
 #[implement(IMMNotificationClient)]
 struct Aviso;
-fn aparelho_mudou() -> Result<()> { MUDOU.store(true, Relaxed); fazer(|m| m.vigia_ate = Instant::now() + Duration::from_millis(1500)); Ok(()) }     // Windows sends several per change
+fn aparelho_mudou() -> Result<()> { MUDOU.store(true, Relaxed); MESA.fazer(|_| {}); fazer(|m| m.vigia_ate = Instant::now() + Duration::from_millis(1500)); Ok(()) }     // Windows sends several per change
 impl IMMNotificationClient_Impl for Aviso_Impl {
     fn OnDeviceStateChanged(&self, _: &PCWSTR, _: DEVICE_STATE) -> Result<()> { aparelho_mudou() }
     fn OnDeviceAdded(&self, _: &PCWSTR) -> Result<()> { aparelho_mudou() }

@@ -1,7 +1,7 @@
 //! Sound without a cable. Each program on the main output is turned down to K (-80 dB, on the channel volumes of its session: the
 //! slider Windows shows does not move), captured straight from Windows, multiplied back, and played on the same output with the effects.
 //! Windows remembers channel volumes per program: that memory is set back to 1 right after each hold, so a program never opens silent.
-use super::{Motor, abrigo::{self, Abrigo}, aparelhos::{LIGADO, abrir, com, listar, prender}, chamadas, copias, fazer, fluxo::{Leitor, Saida}, mesa::arquivo_de, programa::{Copia, processos}};
+use super::{Motor, abrigo::{self, Abrigo}, aparelhos::{LIGADO, abrir, com, listar, prender}, chamadas, copias, fazer, fluxo::{Leitor, Saida}, mesa::arquivo_de, programa::{Copia, nome_de, processos}};
 use crate::base::{self, log};
 use std::{collections::{HashMap, HashSet}, path::Path, sync::{Arc, Mutex, atomic::{AtomicBool, Ordering::Relaxed}}};
 use windows::{Win32::{Foundation::S_OK, Media::Audio::{Endpoints::IAudioMeterInformation, *}, System::Com::CLSCTX_ALL}, core::{Interface, Ref, Result, implement}};
@@ -42,6 +42,7 @@ impl Ses {
             let pid = c.GetProcessId()?;
             if pid == 0 || pid == std::process::id() || c.IsSystemSoundsSession() == S_OK || c.GetState()? == AudioSessionStateExpired { return Ok(None) }
             let x = Path::new(&arquivo_de(pid)).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            let x = nome_de(pid, &x);
             Ok(Some(Self { can: c.cast()?, vol: c.cast()?, med: c.cast()?, c, pid, x }))
         }
     }

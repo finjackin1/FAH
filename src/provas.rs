@@ -208,13 +208,24 @@ pub fn testa(ui: &Janela) -> Timer {
     clica!(1106., 678., Bt::Left); espera!(3); confere!("Aplicar EQ", |ui| eq2()["autoeq"]["nome"] == "Sennheiser HD 600" && aq(ui).get_uso() && !aq(ui).get_pode());
     clica!(393., 678., Bt::Left); espera!(3); clica!(1090., 678., Bt::Left); espera!(3); confere!("Remover EQ", |_ui| eq2()["autoeq"].is_null());
     tecla!(slint::platform::Key::Escape); espera!(4); confere!("Esc fecha", |ui| !pd(ui).get_aberta());
+    // X: a click only hides, even much later; only holding it leaves
+    thread_local!(static X: Cell<(u32, u32)> = const { Cell::new((0, 0)) });
+    p.push_back(Box::new(|ui| { let m = ui.global::<crate::Moldura>(); m.on_esconde(|| X.set((X.get().0 + 1, X.get().1))); m.on_sai(|| X.set((X.get().0, X.get().1 + 1))) }));
+    for _ in 0..2 { clica!(1260., 20., Bt::Left); espera!(70); } confere!("X clicado so esconde", |_ui| { println!("  escondeu e saiu: {:?}", X.get()); X.get() == (2, 0) });
+    ev!(W::PointerMoved { position: em(1260., 20.) }); ev!(W::PointerPressed { position: em(1260., 20.), button: Bt::Left }); espera!(30); ev!(W::PointerMoved { position: em(640., 560.) }); ev!(W::PointerReleased { position: em(640., 560.), button: Bt::Left }); espera!(70);
+    confere!("soltar antes de 1 s, fora do X, nao faz nada", |_ui| X.get() == (2, 0));
+    ev!(W::PointerMoved { position: em(1260., 20.) }); ev!(W::PointerPressed { position: em(1260., 20.), button: Bt::Left }); espera!(70); ev!(W::PointerReleased { position: em(1260., 20.), button: Bt::Left }); espera!(3);
+    confere!("X segurado sai, uma vez", |_ui| X.get() == (2, 1));
     // tour: from Ajustes and F1, every step, leaving in the middle, nothing behind reacts
     fn gui(ui: &Janela) -> Gui<'_> { ui.global::<Gui>() }
     fn em_tela(ui: &Janela) -> (String, i32, i32) { let n = ui.global::<Nav>(); (n.get_tela().into(), n.get_ini(), n.get_eqs()) }
     fn visto() -> serde_json::Value { fah::base::estado("guia") }
     confere!("passeio nao abre sozinho nos testes", |ui| !gui(ui).get_aberto() && visto().is_null());
     p.push_back(Box::new(|_| crate::app::app(|a| a.ir("config")))); espera!(18);
-    clica!(230., 409., Bt::Left); espera!(16); confere!("botao de Ajustes abre o passeio", |ui| gui(ui).get_aberto() && gui(ui).get_passo() == 0 && em_tela(ui).0 == "inicio");
+    // room for the equalizer: 6 dB from the start, each button, back to 6
+    confere!("folga do som comeca em -6", |ui| { fah::motor::ajustes::aplicar_tudo(); ui.global::<crate::Aju>().get_folga() == -6 && fah::motor::SOM.folga.ler() == -6. });
+    for (x, v) in [(303., 0), (345., -3), (429., -9), (471., -12), (387., -6)] { clica!(x, 409., Bt::Left); espera!(6); p.push_back(Box::new(move |ui: &Janela| println!("{} botao da folga {v}", if ui.global::<crate::Aju>().get_folga() == v && fah::motor::SOM.folga.ler() == v as f32 { "ok   " } else { "FALHA" }))); }
+    clica!(230., 461., Bt::Left); espera!(16); confere!("botao de Ajustes abre o passeio", |ui| gui(ui).get_aberto() && gui(ui).get_passo() == 0 && em_tela(ui).0 == "inicio");
     clica!(700., 685., Bt::Left); confere!("aba atras do passeio nao reage", |ui| em_tela(ui).0 == "inicio" && gui(ui).get_passo() == 0);
     clica!(800., 470., Bt::Left); espera!(18); confere!("Ver o passeio vai ao Som 3D", |ui| gui(ui).get_passo() == 1 && em_tela(ui).0 == "inicio" && em_tela(ui).1 == 0);
     clica!(460., 685., Bt::Left); espera!(18); confere!("clique na aba acesa avanca para o microfone", |ui| gui(ui).get_passo() == 2 && em_tela(ui).1 == 1);
