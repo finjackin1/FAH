@@ -8,6 +8,7 @@ export global Aju {
     in property <bool> ocupado; in property <bool> pronta; in property <bool> pode: true; in property <bool> em-dia; in property <bool> erro; in property <bool> notas; in property <float> barra;
     in property <bool> automatico; in property <bool> inicio; in property <bool> rapido;
     callback auto(); callback procurar(); callback o-que-mudou(); callback muda-inicio(); callback muda-rapido(); callback muda-roda(); callback guia(); in property <bool> roda;
+    in property <[int]> folgas; in property <int> folga; callback muda-folga(int);   // room for the equalizer, dB
     // hotkey being made
     in property <int> grava;               // 0 no, 1 first box, 2 second box
     in property <[string]> t1; in property <string> t2; in property <string> msg; in property <int> acao: -1; in property <bool> pronto; in property <bool> falta;
@@ -64,9 +65,18 @@ export component TelaAjustes inherits Rectangle {
         Rectangle { x: 0; y: parent.height - 3px; height: 3px; width: parent.width * Aju.barra; background: Tema.som; animate width { duration: 250ms; } } }
     Grupo { x: root.x0; y: 275px; width: root.ce; height: 17px; icone: @image-url("icones/p-app.svg"); nome: "Geral"; cor: #30d158; }
     Peca { x: root.x0; y: 300px; width: (root.ce - 8px) / 2; height: 79.2px; icone: @image-url("icones/c-power.svg"); nome: "Iniciar com o Windows"; cor: #30d158; on: Aju.inicio; dica: "INICIAR COM O WINDOWS\nO FAH abre sozinho quando o PC liga"; clicado => { Aju.muda-inicio(); } }
-    Peca { x: root.x0 + (root.ce + 8px) / 2; y: 300px; width: (root.ce - 8px) / 2; height: 79.2px; icone: @image-url("icones/alto.svg"); nome: "Volume na barra"; cor: Tema.som; on: Aju.roda; dica: "VOLUME NA BARRA DE TAREFAS\nRodinha do mouse no ícone de um programa que está tocando muda o volume dele"; clicado => { Aju.muda-roda(); } }
-    if Aju.inicio: Peca { x: root.x0; y: 387.2px; width: root.ce; height: 44px; deitada: true; icone: @image-url("icones/c-raio.svg"); nome: "Iniciar mais rápido"; cor: #30d158; on: Aju.rapido; dica: "INICIAR MAIS RÁPIDO\nTira a espera que o Windows põe antes de abrir os programas do início\nVale para todos os seus programas de início"; clicado => { Aju.muda-rapido(); } }
-    Peca { x: root.x0; y: Aju.inicio ? 439.2px : 387.2px; width: root.ce; height: 44px; deitada: true; chave: false; icone: @image-url("icones/info.svg"); nome: "Conhecer o FAH"; dica: "CONHECER O FAH\nMostra de novo o que cada aba faz. Também abre com F1"; clicado => { Aju.guia(); } }
+    Peca { x: root.x0 + (root.ce + 8px) / 2; y: 300px; width: (root.ce - 8px) / 2; height: 79.2px; icone: @image-url("icones/alto.svg"); nome: "Volume na barra"; cor: Tema.som; on: Aju.roda; dica: "VOLUME NA BARRA DE TAREFAS\nRodinha do mouse no ícone de um programa que faz ou fez som muda o volume dele, mesmo parado"; clicado => { Aju.muda-roda(); } }
+    ComDica { x: root.x0; y: 387.2px; width: root.ce; height: 44px; border-radius: 14px; background: Tema.bg2; sobre: tf.has-hover;
+        dica: "FOLGA DO SOM\nDeixa todo o som mais baixo para o equalizador ter espaço sem distorcer. Não mexe no microfone.\nFicou baixo? Aumente o volume do Windows.";
+        tf := TouchArea { }
+        Ico { x: 13px; y: 10px; source: @image-url("icones/p-teto.svg"); tam: 24px; cor: Aju.folga < 0 ? Tema.som : Tema.fg2; }
+        Rot { x: 49px; text: "Folga do som"; font-size: 13px; font-weight: 600; }
+        Rot { x: parent.width - 28px; text: "dB"; font-size: 12px; color: Tema.fg3; }
+        for f[i] in Aju.folgas: Rectangle { x: parent.width - 32px - (Aju.folgas.length - i) * 42px; width: 40px; height: 30px; border-radius: 9px; background: Aju.folga == f ? Tema.som : tq.has-hover ? Tema.controle-forte : Tema.controle; animate background { duration: 150ms; }
+            Rot { text: f == 0 ? "0" : "−" + abs(f); font-size: 13px; font-weight: 600; color: Aju.folga == f ? #111111 : Tema.fg; }
+            tq := TouchArea { mouse-cursor: pointer; clicked => { Aju.muda-folga(f); } } } }
+    if Aju.inicio: Peca { x: root.x0; y: 439.2px; width: root.ce; height: 44px; deitada: true; icone: @image-url("icones/c-raio.svg"); nome: "Iniciar mais rápido"; cor: #30d158; on: Aju.rapido; dica: "INICIAR MAIS RÁPIDO\nTira a espera que o Windows põe antes de abrir os programas do início\nVale para todos os seus programas de início"; clicado => { Aju.muda-rapido(); } }
+    Peca { x: root.x0; y: Aju.inicio ? 491.2px : 439.2px; width: root.ce; height: 44px; deitada: true; chave: false; icone: @image-url("icones/info.svg"); nome: "Conhecer o FAH"; dica: "CONHECER O FAH\nMostra de novo o que cada aba faz. Também abre com F1"; clicado => { Aju.guia(); } }
     // hotkeys
     property <length> xd: root.x0 + root.ce + 20px;
     Grupo { x: root.xd; y: 127px; width: root.cd; height: 17px; icone: @image-url("icones/c-tecla.svg"); nome: "Atalhos"; cor: Tema.som; }

@@ -33,10 +33,14 @@ pub fn eq(lado: usize, v: &Value) {
     if lado == 0 { SOM.teto.por(teto as f32); SOM.esp.pre.por(pre); *SOM.eq.lock().unwrap() = Some(a) }
     else { MIC.teto.por(if teto < 0. { teto as f32 } else { -1. }); MIC.esp_eq.pre.por(pre); *MIC.eq.lock().unwrap() = Some(a) }
 }
+/// Room for the equalizer, chosen in Ajustes: 6 dB until the user says otherwise.
+pub const FOLGAS: [i32; 5] = [0, -3, -6, -9, -12];
+pub fn folga() -> i32 { let v = num(&estado("cfg")["folga"], -6.); FOLGAS.into_iter().min_by_key(|f| ((f64::from(*f) - v).abs() * 10.) as i64).unwrap_or(-6) }
 /// Switches ("ligado") and voice tools ("vm").
 pub fn chaves() {
     let (l, vm) = (estado("ligado"), estado("vm"));
     let eqm = sim(&l["eqmic"], true);
+    SOM.folga.por(folga() as f32);
     SOM.d3.store(sim(&l["som71"], true), Relaxed);
     MIC.ruido.store(sim(&l["ruido"], true), Relaxed);
     MIC.corte.store(eqm && sim(&vm["corte"], true), Relaxed);

@@ -100,7 +100,7 @@ impl Motor {
         if self.direto.is_none() { return }
         self.cuidar_abrigo();
         let (Some(d), Some(s)) = (&mut self.direto, &self.saida) else { return };
-        for x in d.acertar(s, self.abrigo.as_ref()) { log(format!("sem cabo: {x} fica sem efeitos")); self.aviso(format!("O Windows não deixa o FAH tratar o som de {x}. Ele toca direto, sem efeitos.")) }
+        for x in d.acertar(s, self.abrigo.as_ref()) { log(format!("sem cabo: {x} fica sem efeitos")); self.aviso(format!("O Windows não deixa o FAH tratar o som de {}. Ele toca direto, sem efeitos.", super::programa::bonito(&x))) }
     }
     fn abrir_som(&mut self, cabo: &Cabo, s: &Ponta) -> windows::core::Result<()> {
         self.largar_reserva(Some(&s.id));

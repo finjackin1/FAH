@@ -374,7 +374,7 @@ impl Motor {
         // nothing says it is a game, but it fills the screen and has sound: from now on it is one
         let Some(pid) = cheia() else { g.cheia = (0, 0); return };
         g.cheia = if g.cheia.0 == pid { (pid, g.cheia.1 + 1) } else { (pid, 1) };
-        if g.cheia.1 == 10 && let Some((x, exe, None)) = g.vistos.get(&pid) && !NAO_JOGO.iter().any(|n| n.eq_ignore_ascii_case(x)) && !super::chamadas::e_chamada(x)
+        if g.cheia.1 == 10 && let Some((x, exe, None)) = g.vistos.get(&pid) && !NAO_JOGO.iter().any(|n| n.eq_ignore_ascii_case(super::programa::base(x))) && !super::chamadas::e_chamada(x)
             && direto::sessoes_de(&saida).iter().chain(&super::abrigo::id().map(|a| direto::sessoes_de(&a)).unwrap_or_default()).any(|s| s.pid == pid && s.ativa()) && let Some((p, _)) = exe.rsplit_once('\\') { 
             let r = format!("{p}\\");
             log(format!("7.1 sem cabo: {x} parece jogo"));

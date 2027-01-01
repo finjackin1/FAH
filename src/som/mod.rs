@@ -4,7 +4,7 @@ pub mod equalizador;
 pub mod limitador;
 mod receptor;
 
-use crate::{espectro::Espectro, motor::fluxo::descer, util::{F32, rampa}};
+use crate::{espectro::Espectro, motor::fluxo::descer, util::{F32, db_f, rampa}};
 use std::{sync::{Arc, atomic::{AtomicBool, Ordering::Relaxed}}, thread::JoinHandle};
 
 /// What the screens set and read while the sound plays.
@@ -13,18 +13,22 @@ pub struct Painel {
     /// "Som 3D" on; "compare" held (everything passes untouched)
     pub d3: AtomicBool, pub desviar: AtomicBool,
     /// Limiter ceiling in dB, 0 = off
-    pub teto: F32, pub eq: equalizador::Pedido, pub esp: Espectro,
+    pub teto: F32,
+    /// Room for the equalizer in dB (0 or less): everything leaves this much lower, "compare" too, so both sound equally loud
+    pub folga: F32, pub eq: equalizador::Pedido, pub esp: Espectro,
     /// Highest sample since the screen last looked
     pub pico: F32,
 }
 pub struct Cadeia { p: Arc<Painel>, caixas: Option<caixas::Caixas>, carga: Option<JoinHandle<caixas::Caixas>>, eq: equalizador::Equalizador, lim: limitador::Limitador,
     /// the same block without 3D; how much of the 3D is heard (0..1), samples until the speakers have sound; how much of the untouched sound is heard
-    seco: Vec<f32>, g3: f32, enche: usize, cru: f32 }
+    seco: Vec<f32>, g3: f32, enche: usize, cru: f32,
+    /// Gain of `folga` now (0..1); None = nothing played yet
+    folga: Option<f32> }
 /// Every effect goes on and off in 20 ms, never in one step.
 const TROCA: f32 = 960.;
 impl Cadeia {
     /// The speakers are built in the background (about half a second); the sound passes without 3D meanwhile.
-    pub fn nova(p: Arc<Painel>) -> Self { let eq = equalizador::Equalizador::novo(p.eq.clone()); Self { p, caixas: None, carga: Some(std::thread::spawn(caixas::Caixas::nova)), eq, lim: Default::default(), seco: vec![], g3: 0., enche: 0, cru: 0. } }
+    pub fn nova(p: Arc<Painel>) -> Self { let eq = equalizador::Equalizador::novo(p.eq.clone()); Self { p, caixas: None, carga: Some(std::thread::spawn(caixas::Caixas::nova)), eq, lim: Default::default(), seco: vec![], g3: 0., enche: 0, cru: 0., folga: None } }
     /// `ent` = the 8 channels of a 7.1 cable; None = stereo already in `lr`.
     pub fn processar(&mut self, ent: Option<&[f32]>, lr: &mut [f32]) {
         if self.carga.as_ref().is_some_and(|c| c.is_finished()) { self.caixas = self.carga.take().and_then(|c| c.join().ok()) }
@@ -51,6 +55,10 @@ impl Cadeia {
         p.esp.antes(meio(ve));
         self.eq.processar(lr);
         p.esp.depois(meio(if desviar { &self.seco } else { &*lr }), 0);
+        // after the bars and meters: they show the sound, not the room
+        let alvo = db_f(p.folga.ler().clamp(-24., 0.));
+        let g = self.folga.get_or_insert(alvo);
+        if *g != 1. || alvo != 1. { for (q, s) in lr.chunks_exact_mut(2).zip(self.seco.chunks_exact_mut(2)) { *g += (alvo - *g).clamp(-1. / TROCA, 1. / TROCA); for i in 0..2 { q[i] *= *g; s[i] *= *g } } }
         let teto = f64::from(p.teto.ler());
         self.lim.processar(lr, if teto < 0. { teto } else { limitador::Limitador::LIVRE });
         // "compare": the effects go on underneath, ready to come back
@@ -85,6 +93,7 @@ mod testes {
             if ate(&mut r, 6) == 0 { p.d3.fetch_xor(true, Relaxed); }
             if ate(&mut r, 6) == 0 { p.desviar.fetch_xor(true, Relaxed); }
             if ate(&mut r, 6) == 0 { p.teto.por([0., -1., -12., -30.][ate(&mut r, 4)]) }
+            if ate(&mut r, 6) == 0 { p.folga.por([0., -3., -6., -12.][ate(&mut r, 4)]) }
             if ate(&mut r, 6) == 0 {
                 let mut n = |a: f64, b: f64| a + (b - a) * f64::from(sorte(&mut r) + 1.) / 2.;
                 let bandas = (0..12).map(|k| Banda { t: Tipo::TODOS[k % 5], f: n(-50., 40000.), g: n(-40., 40.), q: n(-1., 40.), on: true }).collect::<Vec<_>>();
@@ -95,7 +104,7 @@ mod testes {
             assert!(lr.iter().all(|v| v.is_finite()), "volta {i}");
         }
         // and afterwards it is as good as new
-        p.d3.store(false, Relaxed); p.desviar.store(false, Relaxed); p.teto.por(0.); *p.eq.lock().unwrap() = Some(Ajuste::default());
+        p.d3.store(false, Relaxed); p.desviar.store(false, Relaxed); p.teto.por(0.); p.folga.por(0.); *p.eq.lock().unwrap() = Some(Ajuste::default());
         let mut n = 0; let mut pico = 0f32;
         for i in 0..400 { let mut lr = tom(&mut n, 480, 440., 0.25); c.processar(None, &mut lr); if i > 300 { pico = pico.max(lr.iter().fold(0., |a, v| a.max(v.abs()))) } }
         assert!((pico - 0.25).abs() < 1e-3, "{pico}");
@@ -106,10 +115,12 @@ mod testes {
         let mut c = pronta(&p);
         let (mut n, mut y, mut trocas) = (0, vec![], vec![]);
         for i in 0..1200 {
-            if i % 50 == 25 { let k = i / 50 % 6; trocas.push((y.len() / 2, k)); match k {
+            if i % 50 == 25 { let k = i / 50 % 8; trocas.push((y.len() / 2, k)); match k {
                 0 | 3 => { p.d3.fetch_xor(true, Relaxed); }
                 1 | 4 => { p.desviar.fetch_xor(true, Relaxed); }
                 2 => p.teto.por(-20.),
+                6 => p.folga.por(-6.),
+                7 => p.folga.por(-3.),
                 _ => { p.teto.por(0.); *p.eq.lock().unwrap() = Some(Ajuste { pre: if i % 100 < 50 { -6. } else { 0. }, graves: 3., ..Default::default() }) }
             } }
             let mut lr = tom(&mut n, 480, 200., 0.25);
@@ -120,6 +131,22 @@ mod testes {
         let canto = |a: usize, b: usize| e[a..b].windows(3).map(|w| (w[2] - 2. * w[1] + w[0]).abs()).fold(0f32, f32::max);
         // the tone alone bends by A (2 pi f / 48000)^2 = 0.00017
         for (t, k) in trocas { if t > 48000 { let v = canto(t, t + 4800); assert!(v < 0.002, "troca {k} em {t}: {v}") } }
+    }
+    /// 6 dB of room: half the size, the same with "compare" held, a +6 dB boost at full volume no longer goes over, and the bars do not drop.
+    #[test] fn folga_abaixa_tudo_igual() {
+        let p = Arc::new(Painel::default());
+        let mut c = pronta(&p);
+        let mut n = 0;
+        let mut sai = |c: &mut Cadeia| { let mut m = 0f32; for i in 0..100 { let mut lr = tom(&mut n, 480, 1000., 0.99); c.processar(None, &mut lr); if i > 50 { m = m.max(lr.iter().fold(0., |a, v| a.max(v.abs()))) } } m };
+        let quase = |a: f32, b: f32| assert!((a / b - 1.).abs() < 0.01, "{a} {b}");
+        let boost = Ajuste { bandas: vec![Banda { t: Tipo::Pico, f: 1000., g: 6., q: 1., on: true }], ..Default::default() };
+        *p.eq.lock().unwrap() = Some(boost);
+        quase(sai(&mut c), 0.99 * db_f(6.));                       // without room it would be cut by Windows
+        p.folga.por(-6.);
+        let com = sai(&mut c); quase(com, 0.99); assert!(com < 1., "{com}");
+        p.pico.tomar(); sai(&mut c); quase(p.pico.tomar(), 0.99);
+        p.desviar.store(true, Relaxed); quase(sai(&mut c), 0.99 * db_f(-6.));
+        p.desviar.store(false, Relaxed); p.folga.por(0.); quase(sai(&mut c), 0.99 * db_f(6.));
     }
     #[test] fn silencio_sai_silencio() {
         let p = Arc::new(Painel::default());

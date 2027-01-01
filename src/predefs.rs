@@ -372,7 +372,7 @@ impl Predefs {
         let tem = |k: &str| partes.iter().any(|p| p == k);
         let ab = sistema::abertos();
         let chegou: fn(&crate::app::App) = |a| a.predefs.pintar();
-        let ficha = |id: &str, n: &str, dica: String, arq: &str, on| { let i = icone(arq, chegou); Ficha { id: id.into(), n: n.into(), dica: dica.into(), tem_img: i.is_some(), img: i.unwrap_or_default(), on } };
+        let ficha = |id: &str, n: &str, dica: String, arq: &str, on| { let i = icone(arq, "", chegou); Ficha { id: id.into(), n: n.into(), dica: dica.into(), tem_img: i.is_some(), img: i.unwrap_or_default(), on } };
         self.t(|t| {
             t.set_existe(predef::existe(&e, &n)); t.set_nome(n.as_str().into()); t.set_meu(meu);
             if !t.get_renomeia() { t.set_sub(if meu { "Seu preset" } else { "Preset do FAH: só muda o Equalizador. Para guardar mais coisas, duplique." }.into()); t.set_sub_erro(false) }

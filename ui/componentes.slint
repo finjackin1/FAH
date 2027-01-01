@@ -203,8 +203,9 @@ component Celula inherits ComDica {
         animate width, height { duration: root.segura ? 1s : 0ms; } }
     Ico { source: root.icone; tam: 16px; cor: root.segura ? white : ta.has-hover ? Tema.fg : Tema.fg2; }
     property <bool> feito;
-    tm := Timer { interval: 1250ms; running: root.segura; triggered => { tm.running = false; root.feito = true; root.segurado(); } }
-    ta := TouchArea { pointer-event(e) => { if (e.kind == PointerEventKind.down) { root.feito = false; tm.running = true; } } clicked => { if (!root.feito) { root.clicado(); } } }
+    // started and stopped by hand: assigning to a bound "running" drops the binding, and a click would count as held
+    tm := Timer { interval: 1250ms; running: false; triggered => { tm.running = false; if (ta.pressed) { root.feito = true; root.segurado(); } } }
+    ta := TouchArea { pointer-event(e) => { if (e.kind == PointerEventKind.down) { root.feito = false; tm.running = true; } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) { tm.running = false; } } clicked => { if (!root.feito) { root.clicado(); } } }
 }
 
 export component Barra inherits Rectangle {

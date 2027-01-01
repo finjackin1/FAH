@@ -64,12 +64,12 @@ Achou outro problema? Abra uma [issue](https://github.com/finjackin1/FAH/issues)
 
 ## O que ele faz
 
-- **Equalizador** gráfico e paramétrico, com graves, agudos e limitador.
+- **Equalizador** gráfico e paramétrico, com graves, agudos e limitador. Todo o som sai 6 dB mais baixo, para o equalizador ter espaço sem distorcer; dá para mudar ou tirar em Ajustes (Folga do som). O microfone não muda.
 - **AutoEQ:** correções medidas para milhares de fones, a partir do projeto [AutoEq](https://github.com/jaakkopasanen/AutoEq).
 - **Som 3D para fone:** coloca os canais que os jogos mandam (até 7.1) em volta de você, com medições de cabeça do SADIE II. Música e vídeo tocam inteiros em cada caixa virtual.
 - **Microfone:** cancelamento de ruído com IA (DPDFNet), detecção de voz (Silero VAD), corte de tosse e espirro (rede própria, treinada para o FAH) e volume da voz acertado sozinho (AGC2 do WebRTC). O cancelamento descansa quando nenhum programa usa o microfone.
-- **Mixer:** volume por programa e por aparelho, programa preso a um aparelho, cópia do som para outra saída e envio do som de um programa para o microfone. Clique no nome de um aparelho para mudar o nome dele, no FAH e no Windows.
-- **Barra de tarefas:** com o FAH aberto, a rodinha do mouse sobre o ícone de um programa que está tocando muda o volume dele. Dá para desligar em Ajustes.
+- **Mixer:** volume por programa e por aparelho, programa preso a um aparelho, cópia do som para outra saída e envio do som de um programa para o microfone. Clique no nome de um aparelho para mudar o nome dele, no FAH e no Windows. Um site aberto como aplicativo, com perfil de navegador próprio, aparece separado do navegador, com nome e volume dele; fixar em um aparelho vale para os dois, porque o Windows fixa por programa.
+- **Barra de tarefas:** com o FAH aberto, a rodinha do mouse sobre o ícone de um programa muda o volume dele. Cada janela com som próprio tem o seu nome e o seu volume. Vale para os que estão tocando e para os que já tocaram desde que o FAH abriu, mesmo pausados ou fora de foco. Dá para desligar em Ajustes.
 - **Predefinições e atalhos** de teclado.
 - **Passeio de boas-vindas:** na primeira vez, o FAH mostra o que cada aba faz. Dá para pular e para abrir de novo em Ajustes ou com F1.
 

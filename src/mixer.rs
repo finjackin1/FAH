@@ -98,7 +98,7 @@ impl Mesa {
         let r = MESA.retrato.lock().unwrap().clone();
         for l in 0..2 {
             let prog = |m: &Self, p: &mesa::Programa| { let k = format!("{}:{}", LADO[l], p.x); let meu = m.fresco(&k).then(|| m.prog(&k)).flatten();
-                Programa { x: p.x.clone(), n: p.n.clone(), v: meu.map_or(p.vol, |m| m.v), mudo: meu.map_or(p.mudo, |m| m.mudo), fechado: !p.aberto, img: icones::icone(&p.exe, |a| a.mixer.refazer()) } };
+                Programa { x: p.x.clone(), n: p.n.clone(), v: meu.map_or(p.vol, |m| m.v), mudo: meu.map_or(p.mudo, |m| m.mudo), fechado: !p.aberto, img: icones::icone(&p.exe, &p.x, |a| a.mixer.refazer()) } };
             let presos = self.fresco("fixos");
             let ds: Vec<Disp> = r[l].disps.iter().map(|d| { let k = format!("{}:{}", LADO[l], d.id); let meu = self.lados[l].ds.iter().find(|m| m.id == d.id);
                 let vol = meu.filter(|_| self.fresco(&k)).map_or((d.vol, d.mudo), |m| (m.vol, m.mudo));

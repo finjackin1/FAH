@@ -3,7 +3,7 @@
 //! gets it whole, FAH captures it the same way and plays it with the effects on the real output, which stays the Windows default.
 //! Windows remembers such a move per program and only takes it back while the program is open: whoever closed before that stays in a file, and
 //! the guardian lives on until each one is back.
-use super::{Motor, aparelhos::{LIGADO, abrir, e_padrao, prender}, copias, direto::{self, Ses, gerente, sessoes}, fazer, mesa::{MESA, arquivo_de}, programa::processos, tela};
+use super::{Motor, aparelhos::{LIGADO, abrir, e_padrao, prender}, copias, direto::{self, Ses, gerente, sessoes}, fazer, mesa::{MESA, arquivo_de}, programa::{base as base_de, processos}, tela};
 use crate::base::{self, log};
 use serde_json::json;
 use std::{collections::HashSet, sync::Mutex, time::{Duration, Instant}};
@@ -45,7 +45,7 @@ pub fn recolher() -> usize {
     l.exes.retain(|exe| {
         let nome = std::path::Path::new(exe).file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
         // helper processes may be refused; one that accepts is enough
-        let ok = ps.iter().filter(|p| p.2.to_lowercase() == nome && arquivo_de(p.0).to_lowercase() == *exe).filter(|p| prender(p.0, true, None).is_ok()).count() > 0;
+        let ok = ps.iter().filter(|p| base_de(&p.2).to_lowercase() == nome && arquivo_de(p.0).to_lowercase() == *exe).filter(|p| prender(p.0, true, None).is_ok()).count() > 0;
         if !ok { esquecer(exe, &l.saida) }                                 // valid from the next start of Windows on
         !ok
     });
