@@ -1,12 +1,12 @@
 //! Wheel over the icon of a program on the taskbar: its volume, the same as the wheel in the Mixer, with a small label over the icon.
 //! The wheel never goes on to the taskbar there: with another program that does the same (Windhawk) the volume would move twice.
 //! Mouse hook on its own thread; the icons are read by UI Automation when the mouse is over the taskbar, at most once a second.
-use fah::{base::{estado, log, sim}, motor::{encerrando, mesa::{MESA, MUDOU, RODA, arquivo_de, raiz}, programa::processos}, util::agora};
+use fah::{base::{estado, log, sim}, motor::{encerrando, mesa::{MESA, MUDOU, RODA, arquivo_de, raiz}, programa::{base, processos}}, util::agora};
 use std::{collections::HashMap, path::Path, sync::{Mutex, atomic::{AtomicBool, AtomicI32, AtomicIsize, AtomicU64, Ordering::Relaxed}}};
 use windows::{Win32::{Foundation::*, Graphics::Gdi::*, Storage::{EnhancedStorage::PKEY_AppUserModel_ID, Packaging::Appx::GetApplicationUserModelId}, System::{Com::*, LibraryLoader::GetModuleHandleW, Threading::*, Variant::VARIANT},
     UI::{Accessibility::*, HiDpi::*, Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow}, WindowsAndMessaging::*}}, core::{BOOL, BSTR, PCWSTR, PWSTR, w}};
 
-/// Program of an icon. `raizes`: its first processes, so two Braves opened apart are two; nome = of the window.
+/// Program of an icon. `raizes`: its first processes, so two Braves opened apart are two; nome = short, for the label (empty = the program's).
 #[derive(Clone, Debug, PartialEq, Default)]
 struct Alvo { x: String, raizes: Vec<u32>, nome: String }
 /// Window with a title. ids = what the taskbar may call it; solta = it has no id of its own (the taskbar uses the exe).
@@ -110,20 +110,17 @@ fn do_mixer(id: &str, botao: &str, ok: &HashMap<u32, String>, jans: &[Jan]) -> O
     // "never combine": one button per window, with its title
     let so: Vec<&Jan> = w.iter().copied().filter(|j| botao.starts_with(&j.titulo)).collect();
     if !so.is_empty() { w = so }
-    let alvo = |mut r: Vec<u32>| { r.sort(); r.dedup(); let x = ok.get(r.first()?)?.clone(); r.retain(|r| ok[r] == x); Some(Alvo { x, raizes: r, nome: nome(botao, &w) }) };
+    let alvo = |mut r: Vec<u32>| { r.sort(); r.dedup(); let x = ok.get(r.first()?)?.clone(); r.retain(|r| ok[r] == x); Some(Alvo { nome: nome(botao, &x), x, raizes: r }) };
     let sem_janela = |f: &dyn Fn(&str) -> bool| alvo(ok.iter().filter(|(r, x)| f(x) && !jans.iter().any(|j| j.raiz == **r)).map(|o| *o.0).collect());
     alvo(w.iter().map(|j| j.raiz).filter(|r| ok.contains_key(r)).collect())
         .or_else(|| sem_janela(&|x| exe.as_deref() == Some(x) || w.iter().any(|j| j.x == x)))
         .or_else(|| sem_janela(&|x| exe.is_none() && id.split(['.', '\\', '_', '-', ' ', '!']).any(|p| p == x)))
 }
-/// The only window's title, without the program at its end ("Page - Brave"); several windows in one icon: the name of the icon.
-fn nome(botao: &str, w: &[&Jan]) -> String {
-    // "Brave - 2 janelas em execução fixado"
+/// Short name for the label: the one of the icon ("Brave - 2 janelas em execução fixado"). Empty = the program's, as in the Mixer:
+/// a browser opened apart ("YouTube Music"), or an icon that carries the title of the page.
+fn nome(botao: &str, x: &str) -> String {
     let grupo = botao.rmatch_indices(" - ").find(|(i, _)| botao[i + 3..].starts_with(|c: char| c.is_ascii_digit())).map_or("", |(i, _)| &botao[..i]);
-    let [j] = w else { return grupo.into() };
-    let t = j.titulo.trim();
-    let fim = [" - ", " — ", " – "].iter().filter_map(|s| t.rfind(s).map(|i| (i, i + s.len()))).max();
-    match fim { Some((i, f)) if i > 0 && { let s = t[f..].to_lowercase(); s.contains(&j.x) || !grupo.is_empty() && s.contains(&grupo.to_lowercase()) } => t[..i].trim_end().into(), _ => t.into() }
+    if base(x) != x || [" - ", " — ", " – ", " | "].iter().any(|s| grupo.contains(s)) { String::new() } else { grupo.trim().into() }
 }
 /// Small label with the name and the volume, over the icon; it takes no focus and no clicks, and leaves by itself.
 mod aviso {
@@ -269,16 +266,16 @@ fn janelas_abertas() -> Vec<Jan> {
 mod testes {
     use super::*;
     #[test] fn programa_do_icone() {
-        let ok = HashMap::from([(1, "brave"), (2, "brave"), (3, "discord"), (4, "steam"), (5, "jogo")].map(|(r, x)| (r, x.to_string())));
+        let ok = HashMap::from([(1, "brave"), (2, "brave ~youtubemusic"), (3, "discord"), (4, "steam"), (5, "jogo"), (6, "brave")].map(|(r, x)| (r, x.to_string())));
         let j = |ids: &[&str], x: &str, raiz, titulo: &str| Jan { ids: ids.iter().map(|i| i.to_string()).collect(), solta: ids.is_empty(), x: x.into(), raiz, titulo: titulo.into() };
         let js = [j(&["brave"], "brave", 1, "Discord | #geral - Brave"), j(&["brave.music"], "brave", 2, "YouTube Music"), j(&["valve.steam"], "steamwebhelper", 9, "Steam"), j(&["valve.steam"], "steamwebhelper", 9, "Amigos"),
-            j(&[], "notepad", 20, "a.txt - Bloco de notas"), j(&[], "jogo", 5, "Jogo"), j(&["edge"], "edge", 30, "Página"), j(&["ff"], "brave", 1, "Um - Brave"), j(&["ff"], "brave", 2, "Dois - Brave")];
+            j(&[], "notepad", 20, "a.txt - Bloco de notas"), j(&[], "jogo", 5, "Jogo"), j(&["edge"], "edge", 30, "Página"), j(&["ff"], "brave", 1, "Um - Brave"), j(&["ff"], "brave", 6, "Dois - Brave")];
         let ve = |id: &str, b: &str| do_mixer(id, b, &ok, &js).map(|a| (a.x, a.raizes, a.nome));
         let e = |x: &str, r: &[u32], n: &str| Some((x.to_string(), r.to_vec(), n.to_string()));
-        assert_eq!(ve("Brave", "Brave - 1 janela em execução fixado"), e("brave", &[1], "Discord | #geral"));
-        assert_eq!(ve("Brave.Music", "YouTube Music - 1 janela em execução"), e("brave", &[2], "YouTube Music"));
-        assert_eq!(ve("ff", "Brave - 2 janelas em execução"), e("brave", &[1, 2], "Brave"));
-        assert_eq!(ve("ff", "Dois - Brave - 1 janela em execução"), e("brave", &[2], "Dois"));
+        assert_eq!(ve("Brave", "Brave - 1 janela em execução fixado"), e("brave", &[1], "Brave"));
+        assert_eq!(ve("Brave.Music", "YouTube Music - 1 janela em execução"), e("brave ~youtubemusic", &[2], ""));
+        assert_eq!(ve("ff", "Brave - 2 janelas em execução"), e("brave", &[1, 6], "Brave"));
+        assert_eq!(ve("ff", "Dois - Brave - 1 janela em execução"), e("brave", &[6], ""));
         assert_eq!(ve("Valve.Steam", "Steam - 2 janelas em execução"), e("steam", &[4], "Steam"));          // sound in another process, without a window
         assert_eq!(ve("com.squirrel.Discord.Discord", "Discord fixado"), e("discord", &[3], ""));            // in the tray
         assert_eq!(ve(r"C:\\Jogos\\Jogo.exe", "Jogo - 1 janela em execução"), e("jogo", &[5], "Jogo"));
